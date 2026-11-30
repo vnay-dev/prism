@@ -205,31 +205,6 @@
 
             <div class="results-toolbar-leading">
               <p id="status" class="status"></p>
-              <div id="pagePreviewToggleWrap" class="page-preview-toggle">
-                <label class="page-preview-toggle-control" for="pagePreviewToggle">
-                  <input id="pagePreviewToggle" type="checkbox" />
-                  <span id="pagePreviewToggleLabel" class="page-preview-toggle-label"
-                    >Changes stay in the palette</span
-                  >
-                </label>
-                <span class="page-preview-info">
-                  <button
-                    id="pagePreviewInfoBtn"
-                    class="page-preview-info-btn"
-                    type="button"
-                    aria-describedby="pagePreviewInfoTip"
-                    aria-label="About preview on page"
-                  >
-                    <span class="material-symbols-outlined" aria-hidden="true">info</span>
-                  </button>
-                </span>
-                <span id="pagePreviewInfoTip" class="page-preview-info-tip" role="tooltip">
-                  See your palette color changes live on this webpage.
-                </span>
-              </div>
-            </div>
-
-            <div class="results-toolbar-actions">
               <div id="colorContentMenu" class="content-menu" data-active="palette">
                 <button
                   id="colorContentMenuBtn"
@@ -272,6 +247,43 @@
                     <span>CSS</span>
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <div class="results-toolbar-actions">
+              <div id="pagePreviewToggleWrap" class="page-preview-toggle">
+                <label class="page-preview-toggle-control" for="pagePreviewToggle">
+                  <span class="page-preview-toggle-copy">
+                    <span class="page-preview-info">
+                      <button
+                        id="pagePreviewInfoBtn"
+                        class="page-preview-info-btn"
+                        type="button"
+                        aria-describedby="pagePreviewInfoTip"
+                        aria-label="About page preview"
+                      >
+                        <span class="material-symbols-outlined" aria-hidden="true">info</span>
+                      </button>
+                      <span id="pagePreviewInfoTip" class="page-preview-info-tip" role="tooltip">
+                        Turn on to preview your color palette<br />changes live on this page.
+                      </span>
+                    </span>
+                    <span id="pagePreviewToggleLabel" class="page-preview-toggle-label"
+                      >See live changes<br />on the page</span
+                    >
+                  </span>
+                  <span class="page-preview-switch">
+                    <input
+                      id="pagePreviewToggle"
+                      type="checkbox"
+                      role="switch"
+                      aria-checked="false"
+                    />
+                    <span class="page-preview-switch-track" aria-hidden="true">
+                      <span class="page-preview-switch-thumb"></span>
+                    </span>
+                  </span>
+                </label>
               </div>
             </div>
 

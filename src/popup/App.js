@@ -3,7 +3,13 @@ import { assignRoles } from "../core/assignRoles.js";
 import { curateFonts } from "../core/curateFonts.js";
 import { curateImages } from "../core/curateImages.js";
 import { curateIcons } from "../core/curateIcons.js";
-import { curateGradients, extractGradientStops, gradientKind } from "../core/curateGradients.js";
+import {
+  curateGradients,
+  extractGradientStops,
+  gradientKind,
+  previewGradientCss,
+  shouldShowGradientTile
+} from "../core/curateGradients.js";
 import { shadeColor, hexToRgb, rgbToHsl, rgbToHex, isPureBlackOrWhite } from "../core/colorLab.js";
 import { openColorPicker, closeColorPicker } from "./colorPicker.js";
 import { openGradientPicker, closeGradientPicker } from "./gradientPicker.js";
@@ -64,6 +70,12 @@ import {
   downloadErrorMessage,
   resolveSvgMarkup
 } from "./downloadAsset.js";
+import {
+  ANALYTICS_EVENTS,
+  bulkDownloadAnalyticsEvent,
+  extractionErrorCategory,
+  track
+} from "../core/analytics.js";
 
 const appEl = document.querySelector(".app");
 const introEl = document.getElementById("intro");
@@ -269,8 +281,7 @@ let cssPreviewOpen = false;
 let pagePreviewEnabled = false;
 let pagePreviewTimer = null;
 let pagePreviewPending = null;
-const PAGE_PREVIEW_LABEL_ON = "Changes show on the page";
-const PAGE_PREVIEW_LABEL_OFF = "Changes stay in the palette";
+const PAGE_PREVIEW_LABEL_HTML = "See live changes<br />on the page";
 let generation = createGenerationState();
 
 const COPY_LABEL_COPIED = "Copied! Paste in Figma";
@@ -287,6 +298,64 @@ const COPY_ICON_FAILED = "error";
 let lastRawExtraction = null;
 let shuffleSeedCounter = 0;
 const SHUFFLE_MAX_ATTEMPTS = 60;
+/** Wall-clock start for the in-flight extraction (analytics duration_ms). */
+let extractionStartedAt = 0;
+/** True only between markExtractionStarted and a terminal completed/failed event. */
+let extractionAnalyticsPending = false;
+
+function markExtractionStarted(mode) {
+  extractionStartedAt = Date.now();
+  extractionAnalyticsPending = true;
+  track(ANALYTICS_EVENTS.EXTRACTION_STARTED, { mode });
+}
+
+function extractionDurationMs() {
+  if (!extractionStartedAt) return undefined;
+  return Math.max(0, Date.now() - extractionStartedAt);
+}
+
+function trackExtractionCompleted(extra = {}) {
+  if (!extractionAnalyticsPending) return;
+  extractionAnalyticsPending = false;
+  track(ANALYTICS_EVENTS.EXTRACTION_COMPLETED, {
+    duration_ms: extractionDurationMs(),
+    ...extra
+  });
+}
+
+function trackExtractionFailed(error, context = {}, extra = {}) {
+  const { allowWithoutStart = false, ...rest } = extra;
+  if (!extractionAnalyticsPending && !allowWithoutStart) return;
+  extractionAnalyticsPending = false;
+  track(ANALYTICS_EVENTS.EXTRACTION_FAILED, {
+    duration_ms: extractionDurationMs(),
+    error_category: extractionErrorCategory(context, error),
+    ...rest
+  });
+}
+
+function trackFeatureTab(mode) {
+  if (mode === "images") {
+    track(ANALYTICS_EVENTS.IMAGES_VIEWED, {
+      mode: "images",
+      tab_name: "images",
+      asset_type: "image"
+    });
+    return;
+  }
+  if (mode === "icons") {
+    track(ANALYTICS_EVENTS.ICONS_VIEWED, {
+      mode: "icons",
+      tab_name: "icons",
+      asset_type: "icon"
+    });
+    return;
+  }
+  track(ANALYTICS_EVENTS.FEATURE_TAB_OPENED, {
+    mode,
+    tab_name: mode
+  });
+}
 
 function syncGenerationMirrors() {
   currentPalette = generation.palette || [];
@@ -655,11 +724,12 @@ function applyColorContentMenuUi() {
 }
 
 function applyPagePreviewToggleUi() {
-  if (pagePreviewToggleEl) pagePreviewToggleEl.checked = pagePreviewEnabled;
+  if (pagePreviewToggleEl) {
+    pagePreviewToggleEl.checked = pagePreviewEnabled;
+    pagePreviewToggleEl.setAttribute("aria-checked", pagePreviewEnabled ? "true" : "false");
+  }
   if (pagePreviewToggleLabelEl) {
-    pagePreviewToggleLabelEl.textContent = pagePreviewEnabled
-      ? PAGE_PREVIEW_LABEL_ON
-      : PAGE_PREVIEW_LABEL_OFF;
+    pagePreviewToggleLabelEl.innerHTML = PAGE_PREVIEW_LABEL_HTML;
   }
   if (pagePreviewToggleWrapEl) {
     pagePreviewToggleWrapEl.hidden = cssPreviewOpen;
@@ -707,12 +777,24 @@ function closeCssPreview({ report = true } = {}) {
 
 function setColorContentView(view) {
   const next = view === "css" ? "css" : "palette";
-  if (next === "css") {
-    openCssPreview();
+  const previous = cssPreviewOpen ? "css" : "palette";
+  if (next === previous) {
+    closeColorContentMenu();
     return;
   }
-  closeCssPreview();
-  updateFooterForMode();
+  if (next === "css") {
+    openCssPreview();
+  } else {
+    closeCssPreview();
+    updateFooterForMode();
+  }
+  const actual = cssPreviewOpen ? "css" : "palette";
+  // Track only when the visible selection actually changed (not init / no-op / failed open).
+  if (actual === previous) return;
+  track(ANALYTICS_EVENTS.PALETTE_VIEW_SWITCHED, {
+    mode: "colors",
+    view_mode: actual
+  });
 }
 
 function flashCopyFeedback(success) {
@@ -1067,8 +1149,14 @@ async function reloadCurrentMode() {
   syncGenerationMirrors();
   syncAssetTabVisibility();
 
+  track(ANALYTICS_EVENTS.TAB_RELOAD_CLICKED, {
+    mode: activeMode,
+    tab_name: activeMode
+  });
+
   reloadBtn.disabled = true;
   try {
+    // Force re-scan: extraction_started/completed/failed fire from ensureResults.
     await ensureResultsForActiveMode({ force: true, reason: "reload" });
   } finally {
     reloadBtn.disabled = false;
@@ -1098,6 +1186,18 @@ async function downloadSelectedAssets() {
   } finally {
     reloadBtn.disabled = false;
     if (clearSelectionBtn) clearSelectionBtn.disabled = false;
+  }
+
+  const assetType = activeMode === "icons" ? "icon" : "image";
+  const analytics = bulkDownloadAnalyticsEvent({
+    ok: Boolean(result?.ok),
+    failed: result?.failed || 0,
+    total: result?.total || selected.length,
+    mode: activeMode,
+    asset_type: assetType
+  });
+  if (analytics) {
+    track(analytics.eventName, analytics.params);
   }
 
   if (!result?.ok) {
@@ -1339,9 +1439,9 @@ function paintSwatchTile(tile, swatch) {
 }
 
 function shouldPreviewColorOnPage() {
-  // Live edits always preview while a picker is open; the toolbar toggle keeps
-  // preview armed for this page even between edits.
-  return pagePreviewEnabled || Boolean(activePickerMode);
+  // Only mirror palette edits onto the live page when the toolbar toggle is on.
+  // Opening the picker must not bypass the off state.
+  return Boolean(pagePreviewEnabled);
 }
 
 function updateSwatchColor(swatchId, hex, { commit = false, tile = null } = {}) {
@@ -1545,7 +1645,7 @@ function paintGradientTile(tile, gradient) {
   if (!tile || !gradient) return;
   const css = gradient.css || "";
   tile.style.backgroundColor = "transparent";
-  tile.style.backgroundImage = css || "none";
+  tile.style.backgroundImage = previewGradientCss(css) || "none";
   tile.dataset.gradientId = gradient.id || "";
   tile.setAttribute("aria-label", `Gradient: ${css}`);
   tile.title = "Click to copy CSS";
@@ -1766,9 +1866,6 @@ function openSwatchColorPicker(swatch, tile) {
   const startSwatch = currentPalette.find((s) => s.id === swatch.id) || swatch;
   activePickerBaseline = snapshotSwatchForPicker(startSwatch);
 
-  // Live preview while the picker is open comes from `activePickerMode` in
-  // shouldPreviewColorOnPage — do not flip/persist the toolbar preference here.
-
   if (isEmbedded) {
     openHostColorPicker({
       tile,
@@ -1797,9 +1894,6 @@ function openGradientColorPicker(gradient, tile) {
 
   const latest = currentGradients.find((item) => item.id === gradient.id) || gradient;
   activePickerGradientBaselineCss = latest.css || null;
-
-  // Live preview while the picker is open comes from `activePickerMode` — the
-  // toolbar toggle is only persisted when the user flips it explicitly.
 
   if (isEmbedded) {
     openHostColorPicker({
@@ -1982,6 +2076,12 @@ function createSwatchTooltip({ labelText = "", hexLabel = "", cssLabel = "", cop
     try {
       await navigator.clipboard.writeText(value);
       if (tile) flashTileCopyFeedback(tile, true);
+      track(ANALYTICS_EVENTS.COLOR_COPIED, {
+        mode: "colors",
+        color_format: value.trim().startsWith("linear-") || value.includes("gradient(")
+          ? "css"
+          : "hex"
+      });
     } catch {
       if (tile) flashTileCopyFeedback(tile, false);
     }
@@ -1996,6 +2096,7 @@ async function copySwatchHex(swatch, tile) {
   try {
     await navigator.clipboard.writeText(hex);
     flashTileCopyFeedback(tile, true);
+    track(ANALYTICS_EVENTS.COLOR_COPIED, { mode: "colors", color_format: "hex" });
   } catch {
     flashTileCopyFeedback(tile, false);
   }
@@ -2007,6 +2108,7 @@ async function copyGradientCss(gradient, tile) {
   try {
     await navigator.clipboard.writeText(css);
     flashTileCopyFeedback(tile, true);
+    track(ANALYTICS_EVENTS.COLOR_COPIED, { mode: "colors", color_format: "css" });
   } catch {
     flashTileCopyFeedback(tile, false);
   }
@@ -2059,14 +2161,15 @@ function createSwatchTile(swatch, { variant = "roles" } = {}) {
 }
 
 function createGradientTile(gradient, { variant = "grid" } = {}) {
+  const css = gradient.css || "";
+  if (!shouldShowGradientTile(css)) return null;
   const tile = document.createElement("article");
   tile.className = "swatch gradient-swatch";
   if (variant === "bar") tile.classList.add("gradient-swatch-bar");
-  const css = gradient.css || "";
   tile.setAttribute("aria-label", `Gradient: ${css}`);
   tile.title = "Click to copy CSS";
   tile.dataset.gradientId = gradient.id || "";
-  tile.style.backgroundImage = css;
+  tile.style.backgroundImage = previewGradientCss(css);
   tile.style.backgroundColor = "transparent";
 
   // Empty tip — used only for brief "Copied!" feedback after click.
@@ -2124,13 +2227,16 @@ function renderOrganizedSwatches(swatches) {
       rowEl.className = "bento-row";
       for (const tile of row.tiles) {
         if (section.kind === "gradients") {
-          rowEl.appendChild(createGradientTile(tile, { variant: "grid" }));
+          const gradientTile = createGradientTile(tile, { variant: "grid" });
+          if (gradientTile) rowEl.appendChild(gradientTile);
         } else {
           rowEl.appendChild(createSwatchTile(tile, { variant: "roles" }));
         }
       }
+      if (section.kind === "gradients" && !rowEl.childElementCount) continue;
       rows.appendChild(rowEl);
     }
+    if (section.kind === "gradients" && !rows.childElementCount) continue;
     block.appendChild(rows);
     swatchesEl.appendChild(block);
   }
@@ -2146,7 +2252,8 @@ function renderStackSwatches(swatches) {
 }
 
 function renderGradientSection() {
-  if (!currentGradients.length) return;
+  const visible = currentGradients.filter((gradient) => shouldShowGradientTile(gradient.css));
+  if (!visible.length) return;
   const block = document.createElement("section");
   block.className = "role-section role-section-gradients";
 
@@ -2157,12 +2264,15 @@ function renderGradientSection() {
 
   const rows = document.createElement("div");
   rows.className = "role-rows";
-  for (const gradient of currentGradients) {
+  for (const gradient of visible) {
     const row = document.createElement("div");
     row.className = "bento-row bento-row-gradient";
-    row.appendChild(createGradientTile(gradient, { variant: "bar" }));
+    const tile = createGradientTile(gradient, { variant: "bar" });
+    if (!tile) continue;
+    row.appendChild(tile);
     rows.appendChild(row);
   }
+  if (!rows.childElementCount) return;
   block.appendChild(rows);
   swatchesEl.appendChild(block);
 }
@@ -2312,6 +2422,10 @@ async function shufflePalette() {
     persistGenerationCache();
     renderSwatches(currentPalette);
     reportHeight();
+    track(ANALYTICS_EVENTS.COLORS_SHUFFLED, {
+      mode: "colors",
+      color_count: currentPalette.length
+    });
   } finally {
     shuffleBtn.disabled = false;
     shuffleBtn.classList.remove("is-shuffling");
@@ -2458,6 +2572,7 @@ function schedulePageColorPreview(payload) {
 
 async function setPagePreviewEnabled(enabled, { persist = true } = {}) {
   const next = Boolean(enabled);
+  const changed = next !== pagePreviewEnabled;
   pagePreviewEnabled = next;
   applyPagePreviewToggleUi();
   if (!next) {
@@ -2470,6 +2585,12 @@ async function setPagePreviewEnabled(enabled, { persist = true } = {}) {
     } catch {
       /* ignore */
     }
+  }
+  if (changed) {
+    track(ANALYTICS_EVENTS.LIVE_CHANGES_TOGGLED, {
+      mode: "colors",
+      enabled: next
+    });
   }
 }
 
@@ -2620,6 +2741,7 @@ async function selectFontHighlight(family, selected) {
       return;
     }
     setHighlightedFontCard(family);
+    track(ANALYTICS_EVENTS.FONT_HIGHLIGHTED, { mode: "fonts", tab_name: "fonts" });
   } catch (error) {
     if (previousFamily) {
       try {
@@ -2745,9 +2867,21 @@ function renderFonts(fonts) {
 async function handleAssetDownload(asset, button) {
   const result = await downloadAsset(asset);
   flashAssetDownloadFeedback(button, Boolean(result.ok));
+  const assetType = activeMode === "icons" ? "icon" : "image";
   if (!result.ok) {
+    track(ANALYTICS_EVENTS.ASSET_DOWNLOAD_FAILED, {
+      mode: activeMode,
+      asset_type: assetType,
+      download_outcome: "failed"
+    });
     const message = downloadErrorMessage(result.error) || ERROR_MESSAGES.DOWNLOAD_FAILED;
     showBanner(message, { guidance: false });
+  } else {
+    track(ANALYTICS_EVENTS.ASSET_DOWNLOADED, {
+      mode: activeMode,
+      asset_type: assetType,
+      download_outcome: "success"
+    });
   }
   return result;
 }
@@ -2773,7 +2907,12 @@ async function handleImagePreview(asset) {
     const ok = await openImageLightboxOnPage(asset.url);
     if (!ok) {
       showBanner("Couldn’t open the image preview on this page.", { guidance: false });
+      return;
     }
+    track(ANALYTICS_EVENTS.ASSET_PREVIEWED, {
+      mode: "images",
+      asset_type: "image"
+    });
   } catch (error) {
     const message = normalizeUserMessage(error?.message) || ERROR_MESSAGES.INJECTION_FAILED;
     showBanner(message, { guidance: false });
@@ -2854,6 +2993,7 @@ function switchMode(mode) {
 
   activeMode = mode;
   applyTabVisuals();
+  trackFeatureTab(mode);
 
   const config = modeConfig();
   appEl.classList.toggle("mode-colors", activeMode === "colors");
@@ -3014,16 +3154,29 @@ function applyRawToGeneration(result, pageKey, requestId, { silent = false } = {
 
   if (activeMode === "colors") {
     if (!palette?.length && !generation.dismissed.colors) {
+      if (!silent) {
+        trackExtractionFailed(null, { noPalette: true }, { mode: "colors" });
+      }
       showError(null, { noPalette: true });
       return false;
     }
   } else if (activeMode === "fonts" && !fonts?.length && !generation.dismissed.fonts) {
+    if (!silent) {
+      trackExtractionFailed(null, { noFonts: true }, { mode: "fonts" });
+    }
     showError(null, { noFonts: true });
     return false;
   }
 
   if (!isAssetMode(activeMode)) {
-    return showActiveModeResults();
+    const shown = showActiveModeResults();
+    if (!silent && shown) {
+      trackExtractionCompleted({
+        mode: activeMode,
+        color_count: activeMode === "colors" ? currentPalette.length : undefined
+      });
+    }
+    return shown;
   }
   return false;
 }
@@ -3062,12 +3215,23 @@ function applyRawAssetsToGeneration(result, pageKey, requestId, { silent = false
     (activeMode === "images" && !images?.length) ||
     (activeMode === "icons" && !icons?.length)
   ) {
+    if (!silent) {
+      trackExtractionFailed(
+        null,
+        activeMode === "images" ? { noImages: true } : { noIcons: true },
+        { mode: activeMode }
+      );
+    }
     leaveEmptyAssetMode();
     return false;
   }
 
   if (activeMode === "images" || activeMode === "icons") {
-    return showActiveModeResults();
+    const shown = showActiveModeResults();
+    if (!silent && shown) {
+      trackExtractionCompleted({ mode: activeMode });
+    }
+    return shown;
   }
   return false;
 }
@@ -3087,6 +3251,7 @@ async function runInitialFullScan(tab) {
   setLoading(true, null, { scope: "all" });
   generation = beginRequest(generation);
   const requestId = generation.requestId;
+  markExtractionStarted("all");
 
   const raceTimeout = (promise, ms, { soft = false } = {}) =>
     Promise.race([
@@ -3145,15 +3310,21 @@ async function runInitialFullScan(tab) {
       currentIcons.length > 0;
 
     if (!hasAnything) {
-      showError(pageError || null, {
+      const failContext = {
         timedOut: pageTimedOut,
         noPalette: !pageError,
         injectionFailed: Boolean(pageError?.injectionFailed),
         unsupportedPage: isUnsupportedPageUrl(tabUrl)
-      });
+      };
+      trackExtractionFailed(pageError || null, failContext, { mode: "all" });
+      showError(pageError || null, failContext);
       return null;
     }
 
+    trackExtractionCompleted({
+      mode: "all",
+      color_count: currentPalette.length
+    });
     return true;
   })().finally(() => {
     if (!isStaleRequest(generation, requestId)) {
@@ -3198,11 +3369,13 @@ async function scanPage(tab, requestId) {
   } catch (error) {
     if (isStaleRequest(generation, requestId)) return null;
     generation = clearInFlight(generation);
-    showError(error, {
+    const failContext = {
       timedOut,
       injectionFailed: Boolean(error?.injectionFailed),
       unsupportedPage: isUnsupportedPageUrl(tabUrl)
-    });
+    };
+    trackExtractionFailed(error, failContext, { mode: activeMode });
+    showError(error, failContext);
     return null;
   }
 }
@@ -3232,11 +3405,13 @@ async function scanAssets(tab, requestId) {
   } catch (error) {
     if (isStaleRequest(generation, requestId)) return null;
     generation = clearInFlight(generation);
-    showError(error, {
+    const failContext = {
       timedOut,
       injectionFailed: Boolean(error?.injectionFailed),
       unsupportedPage: isUnsupportedPageUrl(tabUrl)
-    });
+    };
+    trackExtractionFailed(error, failContext, { mode: activeMode });
+    showError(error, failContext);
     return null;
   }
 }
@@ -3263,13 +3438,25 @@ async function ensureResultsForActiveMode({ force = false, reason = "auto" } = {
   }
 
   if (!tab?.id) {
-    if (force) showError(null, { noTab: true });
+    if (force) {
+      trackExtractionFailed(null, { noTab: true }, {
+        mode: activeMode,
+        allowWithoutStart: true
+      });
+      showError(null, { noTab: true });
+    }
     return;
   }
 
   const tabUrl = tab.url || "";
   if (isUnsupportedPageUrl(tabUrl)) {
     if (force || reason === "auto") {
+      if (force) {
+        trackExtractionFailed(null, { unsupportedPage: true }, {
+          mode: activeMode,
+          allowWithoutStart: true
+        });
+      }
       showBanner(GUIDANCE_COPY.message, { guidance: true, title: GUIDANCE_COPY.title });
     }
     return;
@@ -3352,6 +3539,7 @@ async function ensureResultsForActiveMode({ force = false, reason = "auto" } = {
   generation = beginRequest(generation);
   const requestId = generation.requestId;
   const scanIsAssets = assetMode;
+  markExtractionStarted(activeMode);
 
   const scanPromise = (scanIsAssets ? scanAssets(tab, requestId) : scanPage(tab, requestId))
     .then((result) => {
@@ -3484,14 +3672,30 @@ copyBtn.addEventListener("click", async () => {
   try {
     if (cssPreviewOpen) {
       await copyPaletteCss(currentPalette, currentCssExportOptions());
+      statusEl.textContent = "";
+      flashCopyFeedback(true);
+      track(ANALYTICS_EVENTS.PALETTE_CSS_COPIED, {
+        mode: "colors",
+        color_format: "css",
+        color_count: currentPalette.length,
+        view_mode: "css"
+      });
     } else {
       await copyPaletteSvg(currentPalette, exportPageMeta, {
         viewMode: colorViewMode,
         gradients: currentCssExportOptions().gradients
       });
+      statusEl.textContent = "";
+      flashCopyFeedback(true);
+      // Clipboard succeeded — does not mean the user pasted into Figma.
+      // Migrated from figma_copy_clicked (same SVG palette copy action).
+      track(ANALYTICS_EVENTS.PALETTE_SVG_COPIED, {
+        mode: "colors",
+        color_format: "svg",
+        color_count: currentPalette.length,
+        view_mode: "palette"
+      });
     }
-    statusEl.textContent = "";
-    flashCopyFeedback(true);
   } catch (error) {
     const message = normalizeUserMessage(error?.message) || ERROR_MESSAGES.COPY_FAILED;
     showBanner(message, { guidance: false });
@@ -3504,6 +3708,7 @@ copyBtn.addEventListener("click", async () => {
 
 async function bootstrapPopup() {
   const restricted = isRestrictedPopupContext();
+  track(ANALYTICS_EVENTS.EXTENSION_OPENED, {});
   // Paint the full-scan loader immediately so the panel never sits blank.
   if (!restricted) setLoading(true, null, { scope: "all" });
 

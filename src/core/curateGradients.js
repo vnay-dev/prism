@@ -75,6 +75,132 @@ export function extractGradientStops(css) {
   return [];
 }
 
+export function isTransparentCssColor(color) {
+  const value = String(color || "").trim().toLowerCase();
+  if (!value || value === "transparent") return true;
+  const hex = value.match(/^#([0-9a-f]{4}|[0-9a-f]{8})$/i);
+  if (hex) {
+    const a = hex[1].length === 4 ? hex[1][3] : hex[1].slice(6, 8);
+    return a === "0" || a === "00";
+  }
+  const fn = value.match(/^(rgba?|hsla?)\(\s*([\s\S]*)\)$/i);
+  if (!fn) return false;
+  const inner = fn[2];
+  const slash = inner.match(/\/\s*([0-9.]+%?)\s*$/);
+  if (slash) {
+    const raw = slash[1];
+    const n = raw.endsWith("%") ? Number(raw.slice(0, -1)) / 100 : Number(raw);
+    return Number.isFinite(n) && n === 0;
+  }
+  if (/^rgba|^hsla/i.test(fn[1]) ) {
+    const parts = inner.split(",");
+    if (parts.length >= 4) {
+      const n = Number(String(parts[3]).trim());
+      return Number.isFinite(n) && n === 0;
+    }
+  }
+  return false;
+}
+
+function uniqueOpaqueColors(stops) {
+  const colors = [];
+  const seen = new Set();
+  for (const stop of stops || []) {
+    const color = stop?.color;
+    if (!color || isTransparentCssColor(color)) continue;
+    const key = String(color).trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    colors.push(color);
+  }
+  return colors;
+}
+
+function hasHardAdjacentCuts(stops) {
+  const opaque = (stops || []).filter((s) => s?.color && !isTransparentCssColor(s.color));
+  for (let i = 1; i < opaque.length; i += 1) {
+    const a = opaque[i - 1].offset;
+    const b = opaque[i].offset;
+    if (a != null && b != null && Math.abs(a - b) < 0.02) return true;
+  }
+  return false;
+}
+
+function buildEvenStops(colors, type, repeating, angle) {
+  const prefix = repeating ? "repeating-" : "";
+  const stops = colors.map((color, i) => {
+    const pct = colors.length === 1 ? 0 : (i / (colors.length - 1)) * 100;
+    return `${color} ${pct}%`;
+  });
+  if (type === "radial") return `${prefix}radial-gradient(${stops.join(", ")})`;
+  if (type === "conic") return `${prefix}conic-gradient(from ${angle}deg, ${stops.join(", ")})`;
+  return `${prefix}linear-gradient(${angle}deg, ${stops.join(", ")})`;
+}
+
+/**
+ * Tile-only preview. Copy still uses the source CSS.
+ * Overlay/hard-stop CSS is shown as a fade; real multi-color gradients stay as-is.
+ */
+export function previewGradientCss(css) {
+  const source = String(css || "").trim();
+  const parsed = parseCssGradient(source);
+  if (!parsed?.stops?.length) return source;
+
+  const opaque = uniqueOpaqueColors(parsed.stops);
+  const hasTransparent = parsed.stops.some((stop) => isTransparentCssColor(stop.color));
+  const repeating = parsed.repeating;
+
+  if (opaque.length >= 2) {
+    if (hasHardAdjacentCuts(parsed.stops)) {
+      return buildEvenStops(opaque, parsed.type, repeating, parsed.angle);
+    }
+    return source;
+  }
+
+  if (opaque.length === 1 && hasTransparent) {
+    const color = opaque[0];
+    const prefix = repeating ? "repeating-" : "";
+    if (parsed.type === "radial") {
+      return `${prefix}radial-gradient(${color} 0%, transparent 100%)`;
+    }
+    if (parsed.type === "conic") {
+      return `${prefix}conic-gradient(from ${parsed.angle}deg, ${color} 0%, transparent 100%)`;
+    }
+    return `${prefix}linear-gradient(${parsed.angle}deg, ${color} 0%, transparent 100%)`;
+  }
+
+  return source;
+}
+
+function isNearWhiteCssColor(color) {
+  const value = String(color || "").trim().toLowerCase();
+  if (value === "white") return true;
+  const hex = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    let h = hex[1];
+    if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return r > 245 && g > 245 && b > 245;
+  }
+  const rgb = value.match(/^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)/i);
+  if (rgb) {
+    return Number(rgb[1]) > 245 && Number(rgb[2]) > 245 && Number(rgb[3]) > 245;
+  }
+  return false;
+}
+
+/** Hide overlay tiles that would paint as an empty white bar. */
+export function shouldShowGradientTile(css) {
+  const parsed = parseCssGradient(String(css || "").trim());
+  if (!parsed?.stops?.length) return Boolean(String(css || "").trim());
+  const opaque = uniqueOpaqueColors(parsed.stops);
+  if (!opaque.length) return false;
+  if (opaque.every(isNearWhiteCssColor)) return false;
+  return true;
+}
+
 function distinctStopCount(stops) {
   const opaque = (stops || []).filter((s) => !/^transparent$/i.test(s));
   const keys = new Set(opaque.map((s) => s.toLowerCase()));
