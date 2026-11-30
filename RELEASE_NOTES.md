@@ -1,5 +1,33 @@
 # Release notes
 
+## 0.9.0 — Product analytics & clearer gradient tiles
+
+**Date:** November 30, 2026
+
+### New
+
+- **Product usage analytics** — Prism can send anonymous feature-usage events to Google Analytics 4 (open, extract success/failure, tabs, copy/shuffle, downloads) so we can improve reliability. No page URLs, titles, or extracted colors are included; see [PRIVACY.md](./PRIVACY.md).
+
+### Improved
+
+- **Gradient tiles** — overlay and hard-stop gradients preview as softer fades in the panel; copied CSS is still the page’s original gradient.
+- **Live preview control** — clearer toggle and help tip for “See live changes on the page.”
+- **Panel width** — in-page panel is a bit wider (420px) so palette and controls breathe more.
+
+### Technical
+
+- New modules: `src/core/analytics.js`, `src/core/analyticsConfig.js`; GA4 hits use `/g/collect` (no `gtag.js`, no Measurement Protocol API secret).
+- Gradient helpers: `previewGradientCss` / `shouldShowGradientTile` in `curateGradients.js`.
+
+### Package
+
+```bash
+npm run package:store
+# → dist/prism-0.9.0.zip
+```
+
+---
+
 ## 0.8.3 — Store package uses manifest name
 
 **Date:** November 24, 2026

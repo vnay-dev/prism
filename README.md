@@ -4,7 +4,7 @@ Extract website color palettes, find fonts, copy CSS or paste to Figma, and down
 
 Chrome extension that extracts a curated **8-color design palette**, **font families**, **images**, and **icons** from any live web page. Colors are sampled from rendered DOM styles (backgrounds, text, borders, icons, gradients), clustered, scored, and assigned semantic roles. Typography is sampled from computed `font-family` and `font-weight` on visible text, then ranked and filtered so you get the families and weights that actually matter on the page.
 
-**Version:** 0.8.3 · [Release notes](./RELEASE_NOTES.md)
+**Version:** 0.9.0 · [Release notes](./RELEASE_NOTES.md)
 
 ## Features
 
@@ -69,7 +69,7 @@ Build an upload-ready ZIP (runtime files only — no tests, scripts, or `node_mo
 npm run package:store
 ```
 
-Output: `dist/prism-0.8.3.zip`
+Output: `dist/prism-0.9.0.zip`
 
 **Privacy policy:** See [PRIVACY.md](./PRIVACY.md). Host it at a public URL (for example GitHub Pages on this repo) and paste that link into the Chrome Web Store listing.
 
@@ -141,7 +141,7 @@ scripts/               Store packaging, version sync, git hooks
 
 **Network:** Extraction does not use the network. The panel UI loads [Google Fonts](https://fonts.google.com/) (Google Sans and Material Symbols) from `fonts.googleapis.com` / `fonts.gstatic.com` when you open Prism, and may fetch page-declared webfont bytes in the page context (then register them locally) or fall back to Google Fonts so Fonts-tab cards preview in the real typeface; see [PRIVACY.md](./PRIVACY.md).
 
-Optional anonymous GA4 product-usage analytics may be enabled via a public Measurement ID in `src/core/analyticsConfig.js` (see [PRIVACY.md](./PRIVACY.md)). No remote palette or typography sync — local `chrome.storage` is used for the preview toggle preference and, when analytics is enabled, a random analytics client/session id.
+Product-usage analytics may be sent to Google Analytics 4 when a Measurement ID is set in `src/core/analyticsConfig.js` (see [PRIVACY.md](./PRIVACY.md)). No remote palette or typography sync — local `chrome.storage` is used for the preview toggle preference and a random analytics client/session id.
 
 ## License
 
