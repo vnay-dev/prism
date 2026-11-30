@@ -102,7 +102,8 @@ Color tab (Gradients section)  →  tiles · edit · copy CSS · optional live p
 | `src/popup/colorPickerFrame.html` / `colorPickerFrame.js` | Framed host for the floating color picker inside the panel |
 | `src/core/sourceClassification.js` | Source categories, weights, product demo detection, utility classification, scoring (test helper `classifySourceFromSignals`; live classifier lives in `extractInPage.js`) |
 | `src/core/curateFonts.js` | Font family curation, weight significance filtering, and usage-role labels |
-| `src/core/curateGradients.js` | CSS gradient curation (area, distinct stops, cap) |
+| `src/core/curateGradients.js` | CSS gradient curation (area, distinct stops, cap) plus tile-only preview helpers (`previewGradientCss`, `shouldShowGradientTile`) |
+| `src/core/analytics.js` / `analyticsConfig.js` | GA4 product-usage events via `/g/collect` (allowlisted params; no page URLs or extracted content) |
 | `src/core/curateImages.js` / `curateIcons.js` | Image and icon candidate ranking / filtering |
 | `src/core/paintGradient.js` | Gradient CSS parsing helpers for curation, editing, and preview |
 | `src/core/assetUtils.js` | Shared asset URL/filename helpers |

@@ -37,13 +37,13 @@ body {
 body {
   background: #fefefe;
   color: var(--prism-ink);
-  width: 380px;
+  width: 420px;
   display: block;
 }
 
 .app {
   --app-pad: 16px;
-  width: 380px;
+  width: 420px;
   height: auto;
   min-height: 0;
   max-height: none;
@@ -118,8 +118,8 @@ body.standalone-window {
 }
 
 body.standalone-window .app.state-guidance {
-  width: 380px;
-  max-width: 380px;
+  width: 420px;
+  max-width: 420px;
   padding: 16px;
   gap: 0;
   box-sizing: border-box;
@@ -639,11 +639,10 @@ button:focus-visible {
 
 .results-toolbar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  /* Space between the Palette/CSS dropdown and the swatches below. */
-  margin-bottom: 24px;
+  margin-bottom: 16px;
   flex-shrink: 0;
   width: 100%;
   min-height: 32px;
@@ -727,16 +726,21 @@ button:focus-visible {
 
 .page-preview-toggle {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  width: auto;
+  max-width: 236px;
+  box-sizing: border-box;
   margin: 0;
+  padding: 8px 8px;
+  border-radius: 8px;
+  border: 1px solid #dfe3ea;
+  background: #f4f6f8;
   color: #5b6472;
   font-size: 12px;
   font-weight: 500;
-  line-height: 1.2;
-  max-width: 100%;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .page-preview-toggle[hidden] {
@@ -745,32 +749,93 @@ button:focus-visible {
 
 .page-preview-toggle.is-on {
   color: var(--prism-ink);
+  border-color: #dfe3ea;
+  background: #f4f6f8;
 }
 
 .page-preview-toggle-control {
-  display: inline-flex;
+  display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 28px;
   margin: 0;
+  width: 100%;
   min-width: 0;
   cursor: pointer;
   user-select: none;
 }
 
-.page-preview-toggle input {
-  flex: 0 0 auto;
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--prism-primary);
-  cursor: pointer;
+.page-preview-toggle-copy {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .page-preview-toggle-label {
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  line-height: 1.2;
+}
+
+.page-preview-switch {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  width: 32px;
+  height: 18px;
+}
+
+.page-preview-switch input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.page-preview-switch-track {
+  display: block;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: #cfd5e0;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.06);
+  transition: background-color 160ms ease;
+  pointer-events: none;
+}
+
+.page-preview-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
+  transition: transform 160ms ease;
+  pointer-events: none;
+}
+
+.page-preview-toggle.is-on .page-preview-switch-track {
+  background: var(--prism-primary);
+}
+
+.page-preview-toggle.is-on .page-preview-switch-thumb {
+  transform: translateX(14px);
+}
+
+.page-preview-switch input:focus-visible + .page-preview-switch-track {
+  outline: 2px solid var(--prism-primary-soft);
+  outline-offset: 2px;
 }
 
 .page-preview-info {
@@ -790,7 +855,7 @@ button:focus-visible {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: #8b93a3;
+  color: var(--prism-ink);
   cursor: default;
 }
 
@@ -802,20 +867,21 @@ button:focus-visible {
 
 .page-preview-info-btn:hover,
 .page-preview-info-btn:focus-visible {
-  color: #8b93a3;
+  color: var(--prism-ink);
   background: transparent;
   outline: none;
 }
 
 .page-preview-info-tip {
   position: absolute;
-  /* Anchor to the toggle row’s left edge and grow right inside the panel. */
+  top: calc(100% + 8px);
   left: 0;
   right: auto;
-  bottom: calc(100% + 8px);
+  bottom: auto;
   z-index: 12;
+  box-sizing: border-box;
   width: max-content;
-  max-width: min(260px, calc(100vw - 40px));
+  max-width: min(100vw - 40px, 280px);
   padding: 8px 10px;
   border-radius: 6px;
   background: rgba(18, 20, 28, 0.94);
@@ -825,11 +891,11 @@ button:focus-visible {
   line-height: 1.35;
   letter-spacing: 0.01em;
   text-align: left;
-  white-space: normal;
+  white-space: nowrap;
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
-  transform: translateY(4px);
+  transform: translateY(-4px);
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
   transition:
     opacity 160ms ease,
@@ -837,8 +903,8 @@ button:focus-visible {
     visibility 0ms linear 160ms;
 }
 
-.page-preview-toggle:has(.page-preview-info:hover) .page-preview-info-tip,
-.page-preview-toggle:has(.page-preview-info:focus-within) .page-preview-info-tip {
+.page-preview-info:hover .page-preview-info-tip,
+.page-preview-info:focus-within .page-preview-info-tip {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
@@ -850,12 +916,23 @@ button:focus-visible {
 
 .results-toolbar-actions {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
   margin-left: auto;
   margin-right: 2px;
+  max-width: 58%;
+}
+
+.results-toolbar-actions .page-preview-info-tip {
+  left: auto;
+  right: 0;
+}
+
+.results-toolbar-leading .content-menu-list {
+  left: 0;
+  right: auto;
 }
 
 .content-menu {
@@ -1127,7 +1204,7 @@ button:focus-visible {
   /* Top: room for hex tip above a tile even when scrolled flush to the port edge
      (~26px tip + 4px gap + small edge pad). Bottom: clears .view-toggle-float
      (bottom 16px + ~34px pill + small gap). */
-  --swatch-tooltip-clearance: 32px;
+  --swatch-tooltip-clearance: 12px;
   --view-toggle-clearance: 56px;
   display: flex;
   flex-direction: column;
@@ -1138,11 +1215,12 @@ button:focus-visible {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* Bottom pad also creates scroll room when the list is height-capped. */
-  padding: var(--swatch-tooltip-clearance) 4px var(--view-toggle-clearance) 0;
+  /* Bottom pad also creates scroll room when the list is height-capped.
+     Right pad keeps grid/stack tiles clear of the thin scrollbar. */
+  padding: var(--swatch-tooltip-clearance) 10px var(--view-toggle-clearance) 0;
   scroll-padding-top: var(--swatch-tooltip-clearance);
   scroll-padding-bottom: var(--view-toggle-clearance);
-  margin-right: -2px;
+  margin-right: 0;
 }
 
 /* Shared thin scrollbar — palette, fonts, images/icons, CSS preview. */
@@ -1269,8 +1347,8 @@ button:focus-visible {
 .gradient-swatch {
   cursor: pointer;
   background-repeat: no-repeat;
-  background-size: cover;
-  background-position: center;
+  background-size: 100% 100%;
+  background-position: 0 0;
   box-shadow: inset 0 0 0 1px rgba(26, 29, 38, 0.08);
 }
 
@@ -2778,4 +2856,3 @@ div.asset-preview {
 .asset-inspect-btn .material-symbols-outlined {
   font-size: 16px;
 }
-

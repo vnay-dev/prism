@@ -77,7 +77,7 @@
       position: fixed;
       top: var(--prism-panel-inset);
       right: var(--prism-panel-inset);
-      width: 380px;
+      width: 420px;
       pointer-events: auto;
       border-radius: 12px;
       overflow: hidden;
@@ -94,7 +94,7 @@
     }
     #${HOST_ID} .prism-panel-frame {
       display: block;
-      width: 380px;
+      width: 420px;
       /* Placeholder height until the iframe reports its real size — keeps the
          panel visible immediately instead of a 0-height flash on heavy pages. */
       height: 220px;
@@ -188,7 +188,7 @@
   }
 
   function clampToViewport(left, top) {
-    const width = shell.offsetWidth || 380;
+    const width = shell.offsetWidth || 420;
     const height = shell.offsetHeight || 0;
     const maxLeft = Math.max(window.innerWidth - width - EDGE_GAP, EDGE_GAP);
     const maxTop = Math.max(window.innerHeight - height - EDGE_GAP, EDGE_GAP);

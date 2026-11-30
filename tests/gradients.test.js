@@ -6,7 +6,9 @@ import {
   extractGradientStops,
   normalizeGradientCss,
   curateGradients,
-  gradientKind
+  gradientKind,
+  previewGradientCss,
+  shouldShowGradientTile
 } from "../src/core/curateGradients.js";
 import {
   parseCssGradient,
@@ -90,6 +92,28 @@ test("paintParsedGradient writes distinct pixels across a bar", () => {
   assert.equal(gradientStops[0].color.toLowerCase(), "#111111");
   assert.equal(gradientStops[1].color.toLowerCase(), "#eeeeee");
   assert.ok(pixels.get("painted"));
+});
+
+test("previewGradientCss turns color-to-transparent overlays into a fade", () => {
+  const preview = previewGradientCss(
+    "linear-gradient(90deg, rgb(197, 215, 255) 50%, rgba(0, 0, 0, 0) 50%)"
+  );
+  assert.equal(
+    preview,
+    "linear-gradient(90deg, rgb(197, 215, 255) 0%, transparent 100%)"
+  );
+});
+
+test("previewGradientCss keeps real two-color blends", () => {
+  const preview = previewGradientCss("linear-gradient(90deg, #ff0000, #0000ff)");
+  assert.match(preview, /linear-gradient\(90deg/i);
+  assert.match(preview, /#ff0000/);
+  assert.match(preview, /#0000ff/);
+});
+
+test("shouldShowGradientTile hides empty white overlays", () => {
+  assert.equal(shouldShowGradientTile("linear-gradient(90deg, #ffffff, rgba(0,0,0,0))"), false);
+  assert.equal(shouldShowGradientTile("linear-gradient(90deg, #ff0000, #0000ff)"), true);
 });
 
 test("curateGradients dedupes, ranks by area, and drops near-solids", () => {

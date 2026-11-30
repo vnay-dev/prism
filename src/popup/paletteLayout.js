@@ -14,7 +14,7 @@ import {
 // Geometry mirrored from styles.css (.app padding, .swatches/.bento-row gap,
 // .swatch border-radius, .swatch-light edge).
 export const APP_PADDING = 16;
-export const CONTENT_WIDTH = 348; // 380px panel − 16px padding on each side
+export const CONTENT_WIDTH = 388; // 420px panel − 16px padding on each side
 export const BENTO_GAP = 6;
 export const STACK_GAP = 4;
 export const STACK_BAR_HEIGHT = 44;

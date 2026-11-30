@@ -24,7 +24,7 @@ test("swatches without usage roles fall back to Color N + hex", () => {
 
 test("stack view renders full-width bars", () => {
   const svg = buildPaletteSvg(swatches, {}, { viewMode: "stack" });
-  assert.match(svg, /width="348"/);
+  assert.match(svg, /width="388"/);
 });
 
 test("gradients become SVG gradient fills and ids are unique", () => {
