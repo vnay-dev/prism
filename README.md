@@ -137,11 +137,11 @@ scripts/               Store packaging, version sync, git hooks
 | `scripting` | Inject the extraction script into that tab |
 | `clipboardWrite` | Copy the palette SVG/CSS, font family names, or SVG icon markup |
 | `downloads` | Save images/icons (or a ZIP) when you click Download |
-| `storage` | Remember the per-page “preview on page” preference locally |
+| `storage` | Remember the per-page “preview on page” preference (and analytics client/session ids when GA4 is configured) |
 
 **Network:** Extraction does not use the network. The panel UI loads [Google Fonts](https://fonts.google.com/) (Google Sans and Material Symbols) from `fonts.googleapis.com` / `fonts.gstatic.com` when you open Prism, and may fetch page-declared webfont bytes in the page context (then register them locally) or fall back to Google Fonts so Fonts-tab cards preview in the real typeface; see [PRIVACY.md](./PRIVACY.md).
 
-No analytics. No remote palette or typography sync — local `chrome.storage` is only for the preview toggle preference.
+Optional anonymous GA4 product-usage analytics may be enabled via a public Measurement ID in `src/core/analyticsConfig.js` (see [PRIVACY.md](./PRIVACY.md)). No remote palette or typography sync — local `chrome.storage` is used for the preview toggle preference and, when analytics is enabled, a random analytics client/session id.
 
 ## License
 
