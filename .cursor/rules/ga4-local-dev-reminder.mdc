@@ -1,0 +1,28 @@
+---
+description: Remind to clear GA4_MEASUREMENT_ID for local testing (pre-commit enforces restore)
+alwaysApply: true
+---
+
+# GA4 measurement ID — local testing reminder
+
+Local Chrome testing sends real hits to production GA4 when `GA4_MEASUREMENT_ID` is set. File: `src/core/analyticsConfig.js`. Empty string disables tracking.
+
+A **pre-commit** hook (`scripts/git-hooks/pre-commit.mjs`) blocks commits if the ID in the git index is empty/invalid. You do not need a push-time analytics reminder — restore before committing.
+
+## At the start of a new chat
+
+Before other work, **ask the user** (do not silently edit):
+
+1. Whether they cleared `GA4_MEASUREMENT_ID` to `""` for local building/testing.
+2. If unsure, offer to check the file and report whether it is empty or set.
+
+Ask once per chat unless they change topic to analytics/commits.
+
+## When they are about to commit
+
+If the working-tree ID is still `""`, remind them to restore a valid `G-…` value first (or the pre-commit hook will fail). Do not invent an ID from memory — only use the repo/history or what the user provides.
+
+## Do not
+
+- Auto-clear or auto-restore the ID without asking.
+- Treat unit tests alone as a reason to skip this (tests mock fetch; unpacked extension loads do not).
