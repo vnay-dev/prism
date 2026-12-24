@@ -38,6 +38,9 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Check production invariants
+        run: npm run security:invariants
+
       - name: Build store package
         run: npm run package:store
 

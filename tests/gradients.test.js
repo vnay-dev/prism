@@ -8,7 +8,8 @@ import {
   curateGradients,
   gradientKind,
   previewGradientCss,
-  shouldShowGradientTile
+  shouldShowGradientTile,
+  isSafeGradientCss
 } from "../src/core/curateGradients.js";
 import {
   parseCssGradient,
@@ -182,4 +183,13 @@ test("buildRoleSections appends Gradients after color roles", () => {
   assert.equal(sections[3].rows[0].tiles[0].css, "linear-gradient(to right, #f00, #00f)");
   // Grid view uses the same square tile geometry as color swatches.
   assert.equal(sections[3].rows[0].height, sections[0].rows[0].height);
+});
+
+test("isSafeGradientCss accepts gradient functions and rejects injected CSS", () => {
+  assert.equal(isSafeGradientCss("linear-gradient(90deg, #f00, #00f)"), true);
+  assert.equal(isSafeGradientCss("radial-gradient(circle, red, blue)"), true);
+  assert.equal(isSafeGradientCss("url(https://evil.example/x)"), false);
+  assert.equal(isSafeGradientCss("linear-gradient(red, blue); background: url(https://x)"), false);
+  assert.equal(isSafeGradientCss("red"), false);
+  assert.equal(isSafeGradientCss(""), false);
 });

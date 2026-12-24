@@ -8,7 +8,8 @@ import {
   extractGradientStops,
   gradientKind,
   previewGradientCss,
-  shouldShowGradientTile
+  shouldShowGradientTile,
+  isSafeGradientCss
 } from "../core/curateGradients.js";
 import { shadeColor, hexToRgb, rgbToHsl, rgbToHex, isPureBlackOrWhite } from "../core/colorLab.js";
 import { openColorPicker, closeColorPicker } from "./colorPicker.js";
@@ -42,7 +43,12 @@ import {
   isAssetMode
 } from "./generationController.js";
 import { usageRoleLabels } from "../core/usageRoles.js";
-import { shouldAcceptChildPanelMessage } from "../core/panelMessages.js";
+import {
+  PANEL_BOUND_MESSAGE_TYPE,
+  PANEL_SESSION_VERIFY_TYPE,
+  isPanelBindMessage,
+  shouldAcceptChildPanelMessage
+} from "../core/panelMessages.js";
 import { previewFontWeight } from "../core/fontUtils.js";
 import { ensureFontPreviewLoaded, MAX_FONT_PREVIEW_BYTES } from "./fontPreview.js";
 import { getTargetTab } from "./tabs.js";
@@ -58,6 +64,7 @@ import {
   isUnsupportedPageUrl,
   normalizeUserMessage
 } from "./errors.js";
+import { makePreviewStorageKey, previewPrefKeysToPrune } from "../core/previewPrefs.js";
 import {
   renderAssetGrid,
   flashAssetCopyFeedback,
@@ -133,6 +140,18 @@ const siteBrandTitleEl = document.getElementById("siteBrandTitle");
 const panelHeaderEl = document.querySelector(".panel-header");
 const dragHandleEl = document.getElementById("dragHandle");
 const isEmbedded = window.parent !== window;
+let embeddedPort = null;
+let embeddedBindInFlight = false;
+let resolveEmbeddedReady = null;
+const embeddedReady = isEmbedded
+  ? new Promise((resolve) => {
+      resolveEmbeddedReady = resolve;
+    })
+  : Promise.resolve();
+
+function postToHost(payload) {
+  embeddedPort?.postMessage(payload);
+}
 const localColorPickerMountEl = document.createElement("div");
 localColorPickerMountEl.className = "color-picker-floating-mount";
 localColorPickerMountEl.hidden = true;
@@ -147,8 +166,8 @@ let localGradientPickerApi = null;
 let localStopEditId = null;
 let localStopPickerGen = 0;
 let ignoreLocalStopClose = false;
-const EXTRACTION_TIMEOUT_MS = 8000;
-const FULL_SCAN_PAGE_MS = 8000;
+const EXTRACTION_TIMEOUT_MS = 12000;
+const FULL_SCAN_PAGE_MS = 12000;
 const FULL_SCAN_ASSETS_MS = 6000;
 const STANDALONE_WINDOW_CHROME_X = 16;
 const STANDALONE_WINDOW_CHROME_Y = 40;
@@ -474,7 +493,7 @@ function reportHeight() {
     // Ask the host to size the iframe (host also clamps to the page viewport).
     if (Math.abs(contentHeight - lastReportedHeight) >= 1) {
       lastReportedHeight = contentHeight;
-      window.parent.postMessage({ type: "prism-resize", height: contentHeight }, "*");
+      postToHost({ type: "prism-resize", height: contentHeight });
     }
 
     // Fit into the iframe. When the host capped us shorter than content,
@@ -578,7 +597,7 @@ function initPanelDrag() {
     // Pointer capture keeps move/up events flowing to the iframe even when the
     // cursor travels over the host page outside the panel bounds.
     panelHeaderEl.setPointerCapture?.(event.pointerId);
-    window.parent.postMessage({ type: "prism-drag-start" }, "*");
+    postToHost({ type: "prism-drag-start" });
     event.preventDefault();
   });
 
@@ -591,7 +610,7 @@ function initPanelDrag() {
     lastScreenX = event.screenX;
     lastScreenY = event.screenY;
     if (dx !== 0 || dy !== 0) {
-      window.parent.postMessage({ type: "prism-drag-move", dx, dy }, "*");
+      postToHost({ type: "prism-drag-move", dx, dy });
     }
   });
 
@@ -604,7 +623,7 @@ function initPanelDrag() {
     } catch {
       /* pointer already released */
     }
-    window.parent.postMessage({ type: "prism-drag-end" }, "*");
+    postToHost({ type: "prism-drag-end" });
   };
 
   panelHeaderEl.addEventListener("pointerup", stopDrag);
@@ -615,7 +634,7 @@ if (isEmbedded) {
   document.body.classList.add("embedded");
   closeBtn.hidden = false;
   closeBtn.addEventListener("click", () => {
-    window.parent.postMessage({ type: "prism-close" }, "*");
+    postToHost({ type: "prism-close" });
   });
   initPanelDrag();
   if (appEl) {
@@ -639,17 +658,8 @@ if (isEmbedded) {
     reportHeight();
   });
   window.addEventListener("message", (event) => {
-    // Host page is cross-origin; trust the embedding parent window only.
-    if (!shouldAcceptChildPanelMessage(event, window.parent)) return;
-    if (event.data?.type === "prism-request-resize") {
-      lastReportedHeight = 0;
-      reportHeight();
-      return;
-    }
-    onHostColorPickerMessage(event);
+    void acceptEmbeddedPanelBind(event);
   });
-  lastReportedHeight = 0;
-  reportHeight();
 } else {
   document.body.classList.add("standalone-window");
   if (appEl) new ResizeObserver(resizeStandaloneWindow).observe(appEl);
@@ -1665,7 +1675,7 @@ function paintGradientTile(tile, gradient) {
 }
 
 function updateGradientCss(gradientId, css, { commit = false, tile = null } = {}) {
-  if (!gradientId || !css) return;
+  if (!gradientId || !isSafeGradientCss(css)) return;
   const previousCss = currentGradients.find((gradient) => gradient.id === gradientId)?.css || null;
   currentGradients = currentGradients.map((gradient) =>
     gradient.id === gradientId
@@ -1715,7 +1725,7 @@ function handlePickerClosed() {
 
 function dismissSwatchColorPicker({ immediate = true } = {}) {
   if (isEmbedded) {
-    window.parent.postMessage({ type: "prism-color-picker-close" }, "*");
+    postToHost({ type: "prism-color-picker-close" });
   }
   closeLocalStopColorPicker({ notifyGradient: false });
   closeColorPicker({ immediate });
@@ -1772,19 +1782,16 @@ function openLocalFloatingColorPicker(swatch, tile, startHex) {
 
 function openHostColorPicker(payload) {
   const origin = payload.tile.getBoundingClientRect();
-  window.parent.postMessage(
-    {
-      type: "prism-color-picker-open",
-      ...payload.message,
-      anchor: {
-        left: origin.left,
-        top: origin.top,
-        width: origin.width,
-        height: origin.height
-      }
-    },
-    "*"
-  );
+  postToHost({
+    type: "prism-color-picker-open",
+    ...payload.message,
+    anchor: {
+      left: origin.left,
+      top: origin.top,
+      width: origin.width,
+      height: origin.height
+    }
+  });
 }
 
 function openLocalFloatingGradientPicker(gradient, tile) {
@@ -1910,8 +1917,8 @@ function openGradientColorPicker(gradient, tile) {
   }
 }
 
-function onHostColorPickerMessage(event) {
-  const { type, mode, hex, css, swatchId, gradientId } = event.data || {};
+function onHostColorPickerMessage(data) {
+  const { type, mode, hex, css, swatchId, gradientId } = data || {};
   if (type === "prism-color-picker-input") {
     if (mode === "gradient") {
       if (!gradientId || gradientId !== activePickerGradientId) return;
@@ -2471,15 +2478,13 @@ async function runHighlightScript(callback, args = []) {
   return injection?.result ?? null;
 }
 
-function makePreviewStorageKey(tabOrUrl) {
-  const url = typeof tabOrUrl === "string" ? tabOrUrl : tabOrUrl?.url;
-  if (!url || typeof url !== "string") return null;
+async function pruneStoredPreviewPrefs() {
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    return `prism.previewOnPage.${parsed.origin}${parsed.pathname}`;
+    const stored = await chrome.storage.local.get(null);
+    const stale = previewPrefKeysToPrune(stored);
+    if (stale.length) await chrome.storage.local.remove(stale);
   } catch {
-    return null;
+    /* storage may be unavailable */
   }
 }
 
@@ -2487,6 +2492,7 @@ async function loadPagePreviewPref(tab) {
   const key = makePreviewStorageKey(tab);
   if (!key) return false;
   try {
+    await pruneStoredPreviewPrefs();
     const data = await chrome.storage.local.get(key);
     return Boolean(data[key]?.enabled);
   } catch {
@@ -2501,6 +2507,7 @@ async function savePagePreviewPref(tab, enabled) {
     await chrome.storage.local.set({
       [key]: { enabled: Boolean(enabled), updatedAt: Date.now() }
     });
+    await pruneStoredPreviewPrefs();
   } catch {
     /* storage may be unavailable */
   }
@@ -3037,7 +3044,7 @@ async function runExtractionOnTab(tab) {
     target: { tabId: tab.id },
     func: async () =>
       window.__prismExtractPalette({
-        maxMillis: 6000,
+        maxMillis: 10000,
         maxElementsPerSection: 1800
       })
   });
@@ -3706,7 +3713,48 @@ copyBtn.addEventListener("click", async () => {
 // Lightbox close is handled in-page; keep the pink highlight so the selection
 // remains visible afterward (toggle off by clicking the same tile again).
 
+async function acceptEmbeddedPanelBind(event) {
+  if (!isEmbedded || embeddedPort || embeddedBindInFlight) return;
+  if (!isPanelBindMessage(event.data) || event.data.role !== "panel") return;
+  const port = event.ports?.[0];
+  if (!port) return;
+
+  embeddedBindInFlight = true;
+  const verified = await sendRuntimeMessage({
+    type: PANEL_SESSION_VERIFY_TYPE,
+    token: event.data.token
+  });
+  embeddedBindInFlight = false;
+  if (!verified?.ok || embeddedPort) {
+    try {
+      port.close();
+    } catch {
+      /* port already closed */
+    }
+    return;
+  }
+
+  embeddedPort = port;
+  embeddedPort.onmessage = (portEvent) => {
+    const data = portEvent.data || {};
+    if (!shouldAcceptChildPanelMessage(data)) return;
+    if (data.type === "prism-request-resize") {
+      lastReportedHeight = 0;
+      reportHeight();
+      return;
+    }
+    onHostColorPickerMessage(data);
+  };
+  embeddedPort.postMessage({ type: PANEL_BOUND_MESSAGE_TYPE, role: "panel" });
+  lastReportedHeight = 0;
+  reportHeight();
+  resolveEmbeddedReady?.();
+}
+
 async function bootstrapPopup() {
+  if (isEmbedded) {
+    await embeddedReady;
+  }
   const restricted = isRestrictedPopupContext();
   track(ANALYTICS_EVENTS.EXTENSION_OPENED, {});
   // Paint the full-scan loader immediately so the panel never sits blank.

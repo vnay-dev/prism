@@ -421,7 +421,7 @@ test("ZIP/batch page fetch keeps credentials include (privacy disclosure lock)",
   const { dirname, join } = await import("node:path");
   const root = dirname(dirname(fileURLToPath(import.meta.url)));
   const src = readFileSync(join(root, "src/popup/downloadAsset.js"), "utf8");
-  assert.match(src, /credentials:\s*"include"/);
+  assert.match(src, /credentials:\s*item\.url\.startsWith\("blob:"\)\s*\?\s*"omit"\s*:\s*"include"/);
   assert.match(src, /cache:\s*"force-cache"/);
 });
 

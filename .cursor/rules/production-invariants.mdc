@@ -1,0 +1,21 @@
+---
+description: Prism production invariants for messaging, extraction, downloads, and review quality
+alwaysApply: true
+---
+
+# Production invariants
+
+Read and follow `QUALITY.md`. That file is the source of truth for review-hardened contracts.
+
+## Hard rules
+
+- Panel/picker control traffic stays on a content-script `MessageChannel`. Never restore `postMessage(..., "*")`.
+- Own panel UI only through `data-prism-panel-host` and closed Shadow DOM. Never delete a foreign `#prism-panel-host`.
+- Sanitize exported SVG and decode URI fragments safely. Never fall back to raw `innerHTML`.
+- Keep extraction, highlight, cache, ZIP, and download work bounded and cleaned up.
+- Authorize service-worker messages by sender role, not `sender.id` alone.
+- Share restricted-URL, cache, and download-cap helpers instead of copying divergent lists.
+
+## Before finishing a change in these areas
+
+Run `npm test` and `npm run security:invariants`. If you fixed a review finding, also follow the review learning loop rule.

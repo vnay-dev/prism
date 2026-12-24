@@ -1,5 +1,10 @@
 import { openColorPicker, closeColorPicker } from "./colorPicker.js";
 import { openGradientPicker, closeGradientPicker } from "./gradientPicker.js";
+import {
+  PANEL_BOUND_MESSAGE_TYPE,
+  PANEL_SESSION_VERIFY_TYPE,
+  isPanelBindMessage
+} from "../core/panelMessages.js";
 
 const cardEl = document.getElementById("colorPickerCard");
 const titleEl = document.querySelector(".color-picker-card-title");
@@ -14,8 +19,31 @@ let pickerOpen = false;
 let gradientApi = null;
 let editingStopId = null;
 
+let hostPort = null;
+let bindInFlight = false;
+
 function postToHost(payload) {
-  window.parent.postMessage(payload, "*");
+  hostPort?.postMessage(payload);
+}
+
+function sendRuntimeMessage(payload) {
+  return new Promise((resolve) => {
+    if (!chrome?.runtime?.sendMessage) {
+      resolve(null);
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage(payload, (response) => {
+        if (chrome.runtime.lastError) {
+          resolve(null);
+          return;
+        }
+        resolve(response || null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 let lastReportedHeight = 0;
@@ -226,9 +254,7 @@ document.addEventListener(
   true
 );
 
-window.addEventListener("message", (event) => {
-  if (event.source !== window.parent) return;
-  const data = event.data || {};
+function onHostPickerMessage(data) {
   if (data.type === "prism-cp-open") {
     bootPicker(data);
     return;
@@ -247,6 +273,41 @@ window.addEventListener("message", (event) => {
   if (data.type === "prism-cp-close") {
     requestClose();
   }
-});
+}
 
-postToHost({ type: "prism-cp-ready" });
+async function acceptPickerBind(event) {
+  if (hostPort || bindInFlight) return;
+  if (!isPanelBindMessage(event.data)) return;
+  if (event.data.role !== "picker" && event.data.role !== "stop-picker") return;
+  const port = event.ports?.[0];
+  if (!port) return;
+
+  bindInFlight = true;
+  const verified = await sendRuntimeMessage({
+    type: PANEL_SESSION_VERIFY_TYPE,
+    token: event.data.token
+  });
+  bindInFlight = false;
+  if (!verified?.ok || hostPort) {
+    try {
+      port.close();
+    } catch {
+      /* port already closed */
+    }
+    return;
+  }
+
+  hostPort = port;
+  hostPort.onmessage = (portEvent) => {
+    onHostPickerMessage(portEvent.data || {});
+  };
+  hostPort.postMessage({
+    type: PANEL_BOUND_MESSAGE_TYPE,
+    role: event.data.role
+  });
+  postToHost({ type: "prism-cp-ready" });
+}
+
+window.addEventListener("message", (event) => {
+  void acceptPickerBind(event);
+});

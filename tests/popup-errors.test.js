@@ -24,6 +24,11 @@ test("isUnsupportedPageUrl detects restricted browser pages", () => {
   assert.equal(isUnsupportedPageUrl("about:blank"), true);
   assert.equal(isUnsupportedPageUrl("devtools://devtools"), true);
   assert.equal(isUnsupportedPageUrl("file:///C:/page.html"), true);
+  assert.equal(isUnsupportedPageUrl("view-source:https://example.com"), true);
+  assert.equal(isUnsupportedPageUrl("chrome-untrusted://print"), true);
+  assert.equal(isUnsupportedPageUrl("chrome-search://local-ntp"), true);
+  assert.equal(isUnsupportedPageUrl("data:text/html,hi"), true);
+  assert.equal(isUnsupportedPageUrl("blob:https://example.com/1"), true);
   assert.equal(isUnsupportedPageUrl(""), true);
   assert.equal(isUnsupportedPageUrl("https://linear.app/"), false);
   assert.equal(isUnsupportedPageUrl("https://www.notion.so/"), false);

@@ -1,3 +1,5 @@
+export { isUnsupportedPageUrl } from "../core/restrictedUrls.js";
+
 export const ERROR_MESSAGES = {
   NO_TAB:
     "No active tab was found. Click a website tab in Chrome, open Prism again, then click Extract palette.",
@@ -30,25 +32,6 @@ export const GUIDANCE_COPY = {
 };
 
 export const ERROR_BANNER_TITLE = "Couldn't extract palette";
-
-const RESTRICTED_PREFIXES = [
-  "chrome://",
-  "chrome-extension://",
-  "edge://",
-  "about:",
-  "devtools://",
-  "view-source:",
-  "file://",
-  "data:",
-  "blob:"
-];
-
-export function isUnsupportedPageUrl(url) {
-  if (!url || typeof url !== "string") return true;
-  const normalized = url.trim().toLowerCase();
-  if (!normalized || normalized === "about:blank") return true;
-  return RESTRICTED_PREFIXES.some((prefix) => normalized.startsWith(prefix));
-}
 
 export function normalizeUserMessage(value) {
   if (value == null) return "";

@@ -3,14 +3,35 @@
  * Virtual section scan (no page scroll) — maps document bands, collects rendered colors.
  */
 window.__prismExtractPalette = async function extractPaletteInPage(options = {}) {
-  const maxMillis = options.maxMillis || 6000;
+  const maxMillis = options.maxMillis || 10000;
   const colorCache = new Map();
+  const startedAt = performance.now();
+
+  function collectScanNodes() {
+    const out = [];
+    const visit = (root) => {
+      if (!root?.querySelectorAll) return;
+      let nodes;
+      try {
+        nodes = root.querySelectorAll("*");
+      } catch {
+        return;
+      }
+      for (let i = 0; i < nodes.length; i += 1) {
+        const el = nodes[i];
+        out.push(el);
+        if (el.shadowRoot) visit(el.shadowRoot);
+      }
+    };
+    visit(document);
+    return out;
+  }
 
   // Wait briefly for webfonts so canvas availability matches what the page is
   // actually painting (avoids reporting a later fallback like "Helvetica Neue"
   // while "SF Pro Text" is still loading, then failing to highlight it).
-  // Do this before starting the scan clock so the wait does not consume
-  // maxMillis budget reserved for DOM sampling.
+  // The overall maxMillis clock includes this wait so the popup timeout can
+  // cover font loading plus DOM sampling.
   //
   // `document.fonts.ready` alone is not enough: webfonts are lazy, so right
   // after page load a face like "SF Pro Text" may not have started loading
@@ -21,9 +42,10 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
   try {
     if (document.fonts?.load) {
       const stacks = new Set();
-      const nodes = document.querySelectorAll(
-        "body, body *:not(script):not(style):not(noscript):not(svg):not(path)"
-      );
+      const nodes = collectScanNodes().filter((el) => {
+        const tag = el.tagName;
+        return tag !== "SCRIPT" && tag !== "STYLE" && tag !== "NOSCRIPT" && tag !== "SVG" && tag !== "PATH";
+      });
       const limit = Math.min(nodes.length, 1500);
       for (let i = 0; i < limit; i += 1) {
         const el = nodes[i];
@@ -63,8 +85,6 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
   } catch (_err) {
     /* fonts API unavailable — continue with canvas detection alone */
   }
-
-  const startedAt = performance.now();
 
   function parseHex(raw) {
     const value = raw.trim().toLowerCase();
@@ -169,8 +189,37 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
     return Math.sqrt(dl * dl + da * da + db * db);
   }
 
+  function classTokens(el) {
+    const raw =
+      typeof el?.className === "string"
+        ? el.className
+        : el?.getAttribute?.("class") || "";
+    return String(raw)
+      .split(/\s+/)
+      .filter(Boolean);
+  }
+
+  function isSyntaxClassToken(token) {
+    const value = String(token || "").toLowerCase();
+    if (!value) return false;
+    if (value === "hljs" || value.startsWith("hljs-")) return true;
+    if (value === "prism" || value === "prism-code" || value.startsWith("prism-token")) return true;
+    if (value.startsWith("language-")) return true;
+    if (value === "token" || value.startsWith("token-")) return true;
+    return false;
+  }
+
   function isSyntax(el) {
-    return !!el.closest("pre, code, [class*='hljs'], [class*='highlight'], [class*='prism']");
+    if (!el) return false;
+    if (el.closest?.("pre, code")) return true;
+    let cur = el;
+    for (let i = 0; i < 12 && cur && cur.nodeType === 1; i += 1) {
+      for (const token of classTokens(cur)) {
+        if (isSyntaxClassToken(token)) return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
   }
 
   function isChart(el) {
@@ -677,6 +726,8 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
   // Keep MAX_FONT_FACE_DATA_BYTES in sync with MAX_FONT_PREVIEW_BYTES in
   // src/popup/fontPreview.js (classic inject cannot import that module).
   const MAX_FONT_FACE_DATA_BYTES = 2 * 1024 * 1024;
+  const MAX_FONT_FACES = 48;
+  const MAX_FONT_FACE_TOTAL_DATA_BYTES = 6 * 1024 * 1024;
 
   function estimateDataUrlBytes(dataUrl) {
     const raw = String(dataUrl || "");
@@ -702,12 +753,15 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
     );
     const faces = [];
     const seen = new Set();
+    let totalDataBytes = 0;
     const fontFaceType =
       typeof CSSRule !== "undefined" && CSSRule.FONT_FACE_RULE != null
         ? CSSRule.FONT_FACE_RULE
         : 5;
 
     for (const sheet of document.styleSheets) {
+      if (faces.length >= MAX_FONT_FACES) break;
+      if (performance.now() - startedAt > maxMillis) break;
       let rules;
       try {
         rules = sheet.cssRules;
@@ -718,6 +772,7 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
       const baseHref = sheet.href || location.href;
 
       for (const rule of rules) {
+        if (faces.length >= MAX_FONT_FACES) break;
         if (!rule || rule.type !== fontFaceType) continue;
         const style = rule.style;
         if (!style) continue;
@@ -742,7 +797,10 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
           let url = rawUrl;
           if (/^data:/i.test(rawUrl)) {
             // Skip huge inlined fonts so extraction payloads stay bounded.
-            if (estimateDataUrlBytes(rawUrl) > MAX_FONT_FACE_DATA_BYTES) continue;
+            const dataBytes = estimateDataUrlBytes(rawUrl);
+            if (dataBytes > MAX_FONT_FACE_DATA_BYTES) continue;
+            if (totalDataBytes + dataBytes > MAX_FONT_FACE_TOTAL_DATA_BYTES) continue;
+            totalDataBytes += dataBytes;
           } else {
             try {
               url = new URL(rawUrl, baseHref).href;
@@ -831,7 +889,8 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
   const areaContributions = new Map();
   const sections = [];
   const seenPerSection = new Set();
-  const panelHost = document.getElementById("prism-panel-host");
+  const panelHost =
+    document.querySelector("[data-prism-panel-host]");
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const maxScroll = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
@@ -883,7 +942,7 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
   // every virtual section (up to 25x) was wasting most of the time budget on
   // redundant full-tree traversal on large/hydrated pages instead of actual
   // sampling.
-  const allNodes = document.querySelectorAll("*");
+  const allNodes = collectScanNodes();
 
   // Tags that never paint visible colors/fonts. Skipping them avoids burning the
   // per-section element budget on <head> chrome (hundreds of <link>s) before
@@ -924,7 +983,9 @@ window.__prismExtractPalette = async function extractPaletteInPage(options = {})
 
       // Never analyze Prism's own injected panel — its chrome (e.g. the host's
       // `system-ui` font and white background) would otherwise pollute results.
-      if (panelHost && panelHost.contains(el)) continue;
+      if (panelHost && (el === panelHost || panelHost.contains(el))) continue;
+      const rootNode = el.getRootNode?.();
+      if (panelHost && rootNode && rootNode.host === panelHost) continue;
 
       if (NON_VISUAL_TAGS.has(el.tagName)) continue;
 

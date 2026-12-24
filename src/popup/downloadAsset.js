@@ -5,7 +5,13 @@
  */
 
 import { uint8ToBase64 } from "../core/downloadBytesUrl.js";
+import {
+  ASSET_FETCH_TIMEOUT_MS,
+  MAX_ASSET_BYTES,
+  MAX_ZIP_TOTAL_BYTES
+} from "../core/downloadLimits.js";
 import { dataUrlToSvgMarkup, ensureSvgXmlns } from "../core/inlineSvg.js";
+import { sanitizeSvgMarkup } from "../core/svgSanitize.js";
 import { isLikelySvgUrl } from "../core/assetUtils.js";
 import { buildZipStore } from "../core/zipStore.js";
 
@@ -106,9 +112,40 @@ async function downloadZipBytes(bytes, filename) {
  * are fetched from the extension context.
  * @returns {Promise<Map<string, Uint8Array|null>>}
  */
+function decodeBase64Bytes(base64) {
+  if (typeof base64 !== "string" || !base64) return null;
+  try {
+    const binary = atob(base64);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function readResponseBytes(res, maxBytes) {
+  const declared = Number(res.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
+  const buffer = await res.arrayBuffer();
+  if (buffer.byteLength > maxBytes) return null;
+  return new Uint8Array(buffer);
+}
+
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = setTimeout(() => controller?.abort(), timeoutMs);
+  try {
+    return await fetch(url, controller ? { ...options, signal: controller.signal } : options);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchAssetBytes(assets, tabId) {
   const byId = new Map();
   const needPage = [];
+  let totalBytes = 0;
 
   for (const asset of assets || []) {
     if (!asset?.id) continue;
@@ -118,17 +155,24 @@ export async function fetchAssetBytes(assets, tabId) {
       continue;
     }
 
-    if (url.startsWith("data:") || url.startsWith("blob:")) {
+    if (url.startsWith("data:")) {
       try {
-        const res = await fetch(url);
+        const res = await fetchWithTimeout(url, {}, ASSET_FETCH_TIMEOUT_MS);
         if (!res.ok) throw new Error("bad-status");
-        byId.set(asset.id, new Uint8Array(await res.arrayBuffer()));
+        const bytes = await readResponseBytes(res, MAX_ASSET_BYTES);
+        if (!bytes || totalBytes + bytes.byteLength > MAX_ZIP_TOTAL_BYTES) {
+          byId.set(asset.id, null);
+          continue;
+        }
+        totalBytes += bytes.byteLength;
+        byId.set(asset.id, bytes);
       } catch {
         byId.set(asset.id, null);
       }
       continue;
     }
 
+    // Page blob: URLs are origin-scoped; read them in the tab, not the popup.
     needPage.push({ id: asset.id, url });
   }
 
@@ -142,31 +186,65 @@ export async function fetchAssetBytes(assets, tabId) {
   try {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId },
-      func: async (items) => {
+      func: async (items, caps) => {
         const out = [];
+        let packed = 0;
+        const toBase64 = (u8) => {
+          const chunk = 0x8000;
+          let binary = "";
+          for (let i = 0; i < u8.length; i += chunk) {
+            binary += String.fromCharCode(...u8.subarray(i, i + chunk));
+          }
+          return btoa(binary);
+        };
         for (const item of items) {
+          if (packed >= caps.maxTotalBytes) {
+            out.push({ id: item.id, ok: false });
+            continue;
+          }
+          const controller = typeof AbortController === "function" ? new AbortController() : null;
+          const timer = setTimeout(() => controller?.abort(), caps.timeoutMs);
           try {
             const res = await fetch(item.url, {
-              credentials: "include",
+              credentials: item.url.startsWith("blob:") ? "omit" : "include",
               cache: "force-cache",
-              mode: "cors"
+              mode: item.url.startsWith("blob:") ? "same-origin" : "cors",
+              signal: controller?.signal
             });
             if (!res.ok) throw new Error("bad-status");
+            const declared = Number(res.headers?.get?.("content-length"));
+            if (Number.isFinite(declared) && declared > caps.maxAssetBytes) {
+              throw new Error("too-large");
+            }
             const buffer = await res.arrayBuffer();
-            out.push({ id: item.id, ok: true, buffer });
+            if (buffer.byteLength > caps.maxAssetBytes) throw new Error("too-large");
+            if (packed + buffer.byteLength > caps.maxTotalBytes) throw new Error("too-large");
+            packed += buffer.byteLength;
+            out.push({ id: item.id, ok: true, base64: toBase64(new Uint8Array(buffer)) });
           } catch {
             out.push({ id: item.id, ok: false });
+          } finally {
+            clearTimeout(timer);
           }
         }
         return out;
       },
-      args: [needPage]
+      args: [
+        needPage,
+        {
+          maxAssetBytes: MAX_ASSET_BYTES,
+          maxTotalBytes: Math.max(0, MAX_ZIP_TOTAL_BYTES - totalBytes),
+          timeoutMs: ASSET_FETCH_TIMEOUT_MS
+        }
+      ]
     });
 
     for (const row of result || []) {
       if (!row?.id) continue;
-      if (row.ok && row.buffer) {
-        byId.set(row.id, new Uint8Array(row.buffer));
+      const bytes = row.ok ? decodeBase64Bytes(row.base64) : null;
+      if (bytes?.byteLength && totalBytes + bytes.byteLength <= MAX_ZIP_TOTAL_BYTES) {
+        totalBytes += bytes.byteLength;
+        byId.set(row.id, bytes);
       } else {
         byId.set(row.id, null);
       }
@@ -292,7 +370,7 @@ export async function resolveSvgMarkup(asset, tabId) {
   if (!assetSupportsSvgCopy(asset)) return null;
 
   const fromData = dataUrlToSvgMarkup(asset.url);
-  if (fromData) return ensureSvgXmlns(fromData.trim()) || null;
+  if (fromData) return ensureSvgXmlns(sanitizeSvgMarkup(fromData)) || null;
 
   const bytesById = await fetchAssetBytes([asset], tabId);
   const bytes = bytesById.get(asset.id);
@@ -305,5 +383,5 @@ export async function resolveSvgMarkup(asset, tabId) {
     return null;
   }
   if (!/^<\?xml[\s\S]*?<svg\b/i.test(text) && !/^<svg\b/i.test(text)) return null;
-  return ensureSvgXmlns(text) || null;
+  return ensureSvgXmlns(sanitizeSvgMarkup(text)) || null;
 }

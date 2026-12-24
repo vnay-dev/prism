@@ -92,11 +92,12 @@ npm run test:benchmark   # benchmark tests only
 npm run benchmark:lock   # regenerate frozen color baseline (intentional changes only)
 npm run package:store    # store ZIP + service-worker import graph check
 npm run security:sw-imports
+npm run security:invariants
 npm run security:permissions
 npm run security:deps
 ```
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the extraction pipeline and module map. Benchmark details are in [benchmark/README.md](./benchmark/README.md).
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the extraction pipeline and module map. Production review contracts live in [QUALITY.md](./QUALITY.md). Benchmark details are in [benchmark/README.md](./benchmark/README.md).
 
 ### Manual smoke test (Chrome)
 

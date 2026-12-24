@@ -1,19 +1,33 @@
 (function togglePrismPanel() {
   const HOST_ID = "prism-panel-host";
-  const existing = document.getElementById(HOST_ID);
-  if (existing) {
+  const HOST_ATTR = "data-prism-panel-host";
+  const TEARDOWN_KEY = "__prismTeardownPanel";
+
+  function closePageChrome() {
     window.__prismClearFontHighlight?.();
     window.__prismClearColorPreview?.();
     window.__prismClearAssetHighlight?.();
     window.__prismCloseImageLightbox?.();
-    existing.remove();
+  }
+
+  const existing = document.querySelector(`[${HOST_ATTR}]`);
+  if (existing || typeof window[TEARDOWN_KEY] === "function") {
+    closePageChrome();
+    window[TEARDOWN_KEY]?.();
+    existing?.remove();
     return;
   }
 
   const panelUrl = chrome.runtime.getURL("src/popup/index.html");
   const pickerUrl = chrome.runtime.getURL("src/popup/colorPickerFrame.html");
   const host = document.createElement("div");
-  host.id = HOST_ID;
+  host.setAttribute(HOST_ATTR, "1");
+  // Keep the historical id when it is free. Never reuse or delete a page node
+  // that merely happens to share that id.
+  host.id = document.getElementById(HOST_ID) ? `${HOST_ID}-${crypto.randomUUID()}` : HOST_ID;
+  host.style.cssText =
+    "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;display:block;";
+  const uiRoot = host.attachShadow({ mode: "closed" });
 
   const backdrop = document.createElement("div");
   backdrop.className = "prism-panel-backdrop";
@@ -52,27 +66,27 @@
   pickerShell.appendChild(pickerFrame);
   stopPickerShell.appendChild(stopPickerFrame);
   shell.appendChild(iframe);
-  host.appendChild(backdrop);
-  host.appendChild(shell);
-  host.appendChild(pickerShell);
-  host.appendChild(stopPickerShell);
+  uiRoot.appendChild(backdrop);
+  uiRoot.appendChild(shell);
+  uiRoot.appendChild(pickerShell);
+  uiRoot.appendChild(stopPickerShell);
 
   const style = document.createElement("style");
   style.textContent = `
-    #${HOST_ID} {
+    :host {
       position: fixed;
       inset: 0;
       z-index: 2147483647;
       pointer-events: none;
       font-family: system-ui, sans-serif;
     }
-    #${HOST_ID} .prism-panel-backdrop {
+    .prism-panel-backdrop {
       position: fixed;
       inset: 0;
       pointer-events: auto;
       background: transparent;
     }
-    #${HOST_ID} .prism-panel-shell {
+    .prism-panel-shell {
       --prism-panel-inset: 12px;
       position: fixed;
       top: var(--prism-panel-inset);
@@ -87,12 +101,12 @@
         0 2px 8px rgba(15, 23, 42, 0.08);
       border: 1px solid rgba(15, 23, 42, 0.06);
     }
-    #${HOST_ID} .prism-panel-shell.is-dragging {
+    .prism-panel-shell.is-dragging {
       box-shadow:
         0 18px 48px rgba(15, 23, 42, 0.22),
         0 6px 16px rgba(15, 23, 42, 0.12);
     }
-    #${HOST_ID} .prism-panel-frame {
+    .prism-panel-frame {
       display: block;
       width: 420px;
       /* Placeholder height until the iframe reports its real size — keeps the
@@ -103,7 +117,7 @@
       background: #fefefe;
       vertical-align: top;
     }
-    #${HOST_ID} .prism-color-picker-shell {
+    .prism-color-picker-shell {
       position: fixed;
       width: 280px;
       height: auto;
@@ -114,13 +128,13 @@
       overflow: visible;
       z-index: 1;
     }
-    #${HOST_ID} .prism-stop-color-picker-shell {
+    .prism-stop-color-picker-shell {
       z-index: 2;
     }
-    #${HOST_ID} .prism-color-picker-shell[hidden] {
+    .prism-color-picker-shell[hidden] {
       display: none !important;
     }
-    #${HOST_ID} .prism-color-picker-frame {
+    .prism-color-picker-frame {
       display: block;
       box-sizing: border-box;
       width: 280px;
@@ -136,22 +150,150 @@
     }
   `;
 
-  host.appendChild(style);
+  uiRoot.appendChild(style);
   document.documentElement.appendChild(host);
 
-  backdrop.addEventListener("click", () => {
-    window.__prismClearFontHighlight?.();
-    window.__prismClearColorPreview?.();
-    window.__prismClearAssetHighlight?.();
-    window.__prismCloseImageLightbox?.();
+  const abort = new AbortController();
+  const pendingTimers = new Set();
+  let tornDown = false;
+  let panelPort = null;
+  let pickerPort = null;
+  let stopPickerPort = null;
+
+  if (typeof window.__prismClearAssetHighlight !== "function") {
+    window.__prismClearAssetHighlight = function prismClearAssetHighlight() {
+      const stamped = document.querySelectorAll("[data-prism-asset-id]");
+      for (const el of stamped) el.removeAttribute("data-prism-asset-id");
+      return { cleared: true, count: stamped.length };
+    };
+  }
+
+  function later(fn, ms) {
+    const id = setTimeout(() => {
+      pendingTimers.delete(id);
+      if (!tornDown) fn();
+    }, ms);
+    pendingTimers.add(id);
+    return id;
+  }
+
+  function teardownPanel() {
+    if (tornDown) return;
+    tornDown = true;
+    abort.abort();
+    for (const id of pendingTimers) clearTimeout(id);
+    pendingTimers.clear();
+    hostObserver.disconnect();
+    try {
+      panelPort?.close();
+      pickerPort?.close();
+      stopPickerPort?.close();
+    } catch {
+      /* ports may already be closed */
+    }
     host.remove();
+    if (window[TEARDOWN_KEY] === teardownPanel) window[TEARDOWN_KEY] = null;
+  }
+
+  const hostObserver = new MutationObserver(() => {
+    if (!host.isConnected) teardownPanel();
   });
+  hostObserver.observe(document.documentElement, { childList: true, subtree: true });
+  window[TEARDOWN_KEY] = teardownPanel;
+
+  // Keep in sync with panelMessages.js. Classic inject cannot import that module.
+  const PANEL_BIND_MESSAGE_TYPE = "prism-panel-bind";
+  const PANEL_BOUND_MESSAGE_TYPE = "prism-panel-bound";
+  const PANEL_SESSION_BIND_TYPE = "prism-panel-session-bind";
+  const sessionToken = crypto.randomUUID();
+  const sessionReady = new Promise((resolve) => {
+    let attempts = 0;
+    const bindSession = () => {
+      attempts += 1;
+      try {
+        chrome.runtime.sendMessage(
+          { type: PANEL_SESSION_BIND_TYPE, token: sessionToken },
+          (response) => {
+            if (!chrome.runtime.lastError && response?.ok) {
+              resolve(true);
+              return;
+            }
+            if (attempts < 8) {
+              later(bindSession, 50);
+              return;
+            }
+            resolve(false);
+          }
+        );
+      } catch {
+        if (attempts < 8) {
+          later(bindSession, 50);
+          return;
+        }
+        resolve(false);
+      }
+    };
+    bindSession();
+  });
+
+  backdrop.addEventListener(
+    "click",
+    () => {
+      closePageChrome();
+      teardownPanel();
+    },
+    { signal: abort.signal }
+  );
 
   const extensionOrigin = new URL(chrome.runtime.getURL("/")).origin;
 
-  iframe.addEventListener("load", () => {
-    iframe.contentWindow?.postMessage({ type: "prism-request-resize" }, extensionOrigin);
-  });
+  function bindFrame(frame, role, onMessage) {
+    let attempts = 0;
+    let bound = false;
+
+    const tryBind = async () => {
+      if (bound) return;
+      attempts += 1;
+      await sessionReady;
+      if (bound || !frame.contentWindow) {
+        if (!bound && attempts < 40) later(tryBind, 75);
+        return;
+      }
+
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (event) => {
+        const data = event.data || {};
+        if (data.type === PANEL_BOUND_MESSAGE_TYPE) {
+          bound = true;
+          onMessage(channel.port1, data);
+          return;
+        }
+        if (!bound) return;
+        onMessage(channel.port1, data);
+      };
+
+      try {
+        frame.contentWindow.postMessage(
+          { type: PANEL_BIND_MESSAGE_TYPE, token: sessionToken, role },
+          extensionOrigin,
+          [channel.port2]
+        );
+      } catch {
+        /* iframe may not be ready */
+      }
+
+      if (!bound && attempts < 40) later(tryBind, 75);
+    };
+
+    frame.addEventListener(
+      "load",
+      () => {
+        void tryBind();
+      },
+      { signal: abort.signal }
+    );
+    void tryBind();
+  }
 
   let hasSized = false;
   let pickerReady = false;
@@ -229,15 +371,15 @@
   }
 
   function postToPanel(payload) {
-    iframe.contentWindow?.postMessage(payload, extensionOrigin);
+    panelPort?.postMessage(payload);
   }
 
   function postToPicker(payload) {
-    pickerFrame.contentWindow?.postMessage(payload, extensionOrigin);
+    pickerPort?.postMessage(payload);
   }
 
   function postToStopPicker(payload) {
-    stopPickerFrame.contentWindow?.postMessage(payload, extensionOrigin);
+    stopPickerPort?.postMessage(payload);
   }
 
   function closeStopColorPicker({ notifyGradient = true } = {}) {
@@ -439,12 +581,16 @@
     postToPicker(openPayload);
   }
 
-  window.addEventListener("resize", () => {
-    // Keep a dragged panel on-screen when the viewport changes.
-    applyDragPosition();
-    positionColorPicker();
-    positionStopColorPicker();
-  });
+  window.addEventListener(
+    "resize",
+    () => {
+      // Keep a dragged panel on-screen when the viewport changes.
+      applyDragPosition();
+      positionColorPicker();
+      positionStopColorPicker();
+    },
+    { signal: abort.signal }
+  );
 
   // Keep in sync with PANEL_HOST_MESSAGE_TYPES in src/core/panelMessages.js
   // (classic inject cannot import that ES module; tests/panelMessages.test.js enforces parity).
@@ -458,142 +604,128 @@
     "prism-color-picker-close"
   ]);
 
-  window.addEventListener("message", (event) => {
-    if (event.origin !== extensionOrigin) return;
-
-    // Stop-color picker frame → host → gradient picker frame.
-    if (event.source === stopPickerFrame.contentWindow) {
-      const data = event.data || {};
-      const { type } = data;
-      if (type === "prism-cp-ready") {
-        stopPickerReady = true;
-        if (pendingStopPickerOpen) {
-          postToStopPicker(pendingStopPickerOpen);
-          pendingStopPickerOpen = null;
-        }
-        return;
-      }
-      if (type === "prism-cp-resize" && typeof data.height === "number") {
-        stopPickerHeight = Math.min(Math.max(Math.ceil(data.height), 120), 560);
-        positionStopColorPicker();
-        return;
-      }
-      if (type === "prism-cp-input" || type === "prism-cp-commit") {
-        const stopId =
-          typeof data.stopId === "string" && data.stopId
-            ? data.stopId
-            : activeStopId;
-        if (!stopId || typeof data.hex !== "string" || !data.hex) return;
-        postToPicker({
-          type: "prism-cp-set-stop",
-          stopId,
-          hex: data.hex,
-          commit: type === "prism-cp-commit"
-        });
-        return;
-      }
-      if (type === "prism-cp-closed") {
-        if (typeof data.epoch === "number" && data.epoch !== stopPickerEpoch) {
-          return;
-        }
-        if (suppressStopPickerClosedNotify) {
-          suppressStopPickerClosedNotify = false;
-          return;
-        }
-        stopPickerShell.hidden = true;
-        activeStopId = null;
-        postToPicker({ type: "prism-cp-stop-editor-closed" });
+  function onStopPickerPortMessage(data) {
+    const { type } = data;
+    if (type === "prism-cp-ready") {
+      stopPickerReady = true;
+      if (pendingStopPickerOpen) {
+        postToStopPicker(pendingStopPickerOpen);
+        pendingStopPickerOpen = null;
       }
       return;
     }
+    if (type === "prism-cp-resize" && typeof data.height === "number") {
+      stopPickerHeight = Math.min(Math.max(Math.ceil(data.height), 120), 560);
+      positionStopColorPicker();
+      return;
+    }
+    if (type === "prism-cp-input" || type === "prism-cp-commit") {
+      const stopId =
+        typeof data.stopId === "string" && data.stopId
+          ? data.stopId
+          : activeStopId;
+      if (!stopId || typeof data.hex !== "string" || !data.hex) return;
+      postToPicker({
+        type: "prism-cp-set-stop",
+        stopId,
+        hex: data.hex,
+        commit: type === "prism-cp-commit"
+      });
+      return;
+    }
+    if (type === "prism-cp-closed") {
+      if (typeof data.epoch === "number" && data.epoch !== stopPickerEpoch) {
+        return;
+      }
+      if (suppressStopPickerClosedNotify) {
+        suppressStopPickerClosedNotify = false;
+        return;
+      }
+      stopPickerShell.hidden = true;
+      activeStopId = null;
+      postToPicker({ type: "prism-cp-stop-editor-closed" });
+    }
+  }
 
-    // Color picker frame → host → panel relay.
-    if (event.source === pickerFrame.contentWindow) {
-      const data = event.data || {};
-      const { type } = data;
-      if (type === "prism-cp-ready") {
-        pickerReady = true;
-        if (pendingPickerOpen) {
-          postToPicker(pendingPickerOpen);
-          pendingPickerOpen = null;
-        }
-        return;
-      }
-      if (type === "prism-cp-resize" && typeof data.height === "number") {
-        pickerHeight = Math.min(Math.max(Math.ceil(data.height), 120), 560);
-        positionColorPicker();
-        return;
-      }
-      if (type === "prism-cp-edit-stop") {
-        openStopColorPicker({
-          stopId: data.stopId,
-          hex: data.hex,
-          gradientId: data.gradientId
-        });
-        return;
-      }
-      if (type === "prism-cp-close-stop-editor") {
-        closeStopColorPicker({ notifyGradient: false });
-        return;
-      }
-      if (type === "prism-cp-input") {
-        postToPanel({
-          type: "prism-color-picker-input",
-          mode: data.mode,
-          hex: data.hex,
-          css: data.css,
-          swatchId: data.swatchId,
-          gradientId: data.gradientId
-        });
-        return;
-      }
-      if (type === "prism-cp-commit") {
-        postToPanel({
-          type: "prism-color-picker-commit",
-          mode: data.mode,
-          hex: data.hex,
-          css: data.css,
-          swatchId: data.swatchId,
-          gradientId: data.gradientId
-        });
-        return;
-      }
-      if (type === "prism-cp-closed") {
-        // Ignore stale closes from a previous open/close cycle.
-        if (typeof data.epoch === "number" && data.epoch !== pickerEpoch) {
-          return;
-        }
-        if (suppressPickerClosedNotify) {
-          suppressPickerClosedNotify = false;
-          return;
-        }
-        closeStopColorPicker({ notifyGradient: false });
-        pickerShell.hidden = true;
-        activePickerAnchor = null;
-        const swatchId = data.swatchId || null;
-        const gradientId = data.gradientId || null;
-        activePickerSwatchId = null;
-        postToPanel({
-          type: "prism-color-picker-closed",
-          mode: data.mode,
-          swatchId,
-          gradientId
-        });
+  function onPickerPortMessage(data) {
+    const { type } = data;
+    if (type === "prism-cp-ready") {
+      pickerReady = true;
+      if (pendingPickerOpen) {
+        postToPicker(pendingPickerOpen);
+        pendingPickerOpen = null;
       }
       return;
     }
+    if (type === "prism-cp-resize" && typeof data.height === "number") {
+      pickerHeight = Math.min(Math.max(Math.ceil(data.height), 120), 560);
+      positionColorPicker();
+      return;
+    }
+    if (type === "prism-cp-edit-stop") {
+      openStopColorPicker({
+        stopId: data.stopId,
+        hex: data.hex,
+        gradientId: data.gradientId
+      });
+      return;
+    }
+    if (type === "prism-cp-close-stop-editor") {
+      closeStopColorPicker({ notifyGradient: false });
+      return;
+    }
+    if (type === "prism-cp-input") {
+      postToPanel({
+        type: "prism-color-picker-input",
+        mode: data.mode,
+        hex: data.hex,
+        css: data.css,
+        swatchId: data.swatchId,
+        gradientId: data.gradientId
+      });
+      return;
+    }
+    if (type === "prism-cp-commit") {
+      postToPanel({
+        type: "prism-color-picker-commit",
+        mode: data.mode,
+        hex: data.hex,
+        css: data.css,
+        swatchId: data.swatchId,
+        gradientId: data.gradientId
+      });
+      return;
+    }
+    if (type === "prism-cp-closed") {
+      if (typeof data.epoch === "number" && data.epoch !== pickerEpoch) {
+        return;
+      }
+      if (suppressPickerClosedNotify) {
+        suppressPickerClosedNotify = false;
+        return;
+      }
+      closeStopColorPicker({ notifyGradient: false });
+      pickerShell.hidden = true;
+      activePickerAnchor = null;
+      const swatchId = data.swatchId || null;
+      const gradientId = data.gradientId || null;
+      activePickerSwatchId = null;
+      postToPanel({
+        type: "prism-color-picker-closed",
+        mode: data.mode,
+        swatchId,
+        gradientId
+      });
+    }
+  }
 
-    // Only the Prism popup iframe may drive host chrome (close / drag / resize).
+  function onPanelPortMessage(data) {
     // Filters match shouldAcceptHostPanelMessage() in panelMessages.js.
-    if (event.source !== iframe.contentWindow) return;
-    const { type, height, dx, dy } = event.data || {};
+    const { type, height, dx, dy } = data || {};
     if (!HOST_MESSAGE_TYPES.has(type)) return;
     if (type === "prism-close") {
-      window.__prismClearFontHighlight?.();
-      window.__prismClearColorPreview?.();
-      window.__prismClearAssetHighlight?.();
-      window.__prismCloseImageLightbox?.();
-      host.remove();
+      closePageChrome();
+      teardownPanel();
       return;
     }
     if (type === "prism-drag-start") {
@@ -610,48 +742,63 @@
     }
     if (type === "prism-color-picker-open") {
       closeStopColorPicker({ notifyGradient: false });
-      openColorPicker(event.data);
+      openColorPicker(data);
       return;
     }
     if (type === "prism-color-picker-close") {
-      // Panel already cleared local editing state; don't echo closed back.
       closeColorPicker({ notifyPanel: false });
       return;
     }
     if (type === "prism-resize" && typeof height === "number") {
-      // Hug content, but never exceed the visible viewport on small laptops.
       const px = Math.min(Math.max(Math.ceil(height), 1), maxPanelHeight());
       const nextHeight = `${px}px`;
       const prevHeight = parseInt(iframe.style.height, 10) || 0;
       hasSized = true;
       iframe.style.height = nextHeight;
 
-      // Second pass after the iframe viewport changes — content can only be
-      // measured correctly once the frame is no longer taller than the UI.
       if (Math.abs(px - prevHeight) > 1) {
         requestAnimationFrame(() => {
-          iframe.contentWindow?.postMessage({ type: "prism-request-resize" }, extensionOrigin);
+          postToPanel({ type: "prism-request-resize" });
         });
       }
 
-      // If the user has dragged the panel, re-clamp so a taller panel does not
-      // grow off the bottom of the screen.
       requestAnimationFrame(() => {
         applyDragPosition();
         positionColorPicker();
       });
     }
+  }
+
+  bindFrame(iframe, "panel", (port, data) => {
+    panelPort = port;
+    if (data.type === PANEL_BOUND_MESSAGE_TYPE) {
+      postToPanel({ type: "prism-request-resize" });
+      return;
+    }
+    onPanelPortMessage(data);
+  });
+  bindFrame(pickerFrame, "picker", (port, data) => {
+    pickerPort = port;
+    if (data.type !== PANEL_BOUND_MESSAGE_TYPE) onPickerPortMessage(data);
+  });
+  bindFrame(stopPickerFrame, "stop-picker", (port, data) => {
+    stopPickerPort = port;
+    if (data.type !== PANEL_BOUND_MESSAGE_TYPE) onStopPickerPortMessage(data);
   });
 
-  window.addEventListener("resize", () => {
-    if (!hasSized) return;
-    const current = parseInt(iframe.style.height, 10) || 0;
-    const max = maxPanelHeight();
-    if (current > max) iframe.style.height = `${max}px`;
-    iframe.contentWindow?.postMessage({ type: "prism-request-resize" }, extensionOrigin);
-    requestAnimationFrame(() => {
-      applyDragPosition();
-      positionColorPicker();
-    });
-  });
+  window.addEventListener(
+    "resize",
+    () => {
+      if (!hasSized) return;
+      const current = parseInt(iframe.style.height, 10) || 0;
+      const max = maxPanelHeight();
+      if (current > max) iframe.style.height = `${max}px`;
+      postToPanel({ type: "prism-request-resize" });
+      requestAnimationFrame(() => {
+        applyDragPosition();
+        positionColorPicker();
+      });
+    },
+    { signal: abort.signal }
+  );
 })();

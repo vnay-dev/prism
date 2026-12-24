@@ -4,6 +4,12 @@
  * Does not fetch remote asset bodies. Inline <svg> nodes are serialized to
  * data: URLs so nested icons (e.g. inside buttons) can be downloaded.
  */
+window.__prismClearAssetHighlight = function prismClearAssetHighlight() {
+  const stamped = document.querySelectorAll("[data-prism-asset-id]");
+  for (const el of stamped) el.removeAttribute("data-prism-asset-id");
+  return { cleared: true, count: stamped.length };
+};
+
 window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
   const maxCandidates = options.maxCandidates || 400;
   const maxInlineSvgBytes = options.maxInlineSvgBytes || 400_000;
@@ -16,9 +22,7 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
   const baseHref = location.href;
   const candidates = [];
   const byKey = new Map();
-  let stampSeq = 0;
   const XLINK_NS = "http://www.w3.org/1999/xlink";
-  const DOM_ATTR = "data-prism-asset-id";
 
   function normalize(raw) {
     if (raw == null) return null;
@@ -34,31 +38,51 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
     }
   }
 
-  function stampElement(el) {
-    if (!el?.setAttribute) return null;
-    let id = el.getAttribute(DOM_ATTR);
-    if (!id) {
-      stampSeq += 1;
-      id = `pa-${stampSeq}`;
-      el.setAttribute(DOM_ATTR, id);
+  function safeDecodeFragmentId(raw) {
+    const text = String(raw || "");
+    if (!text) return "";
+    try {
+      return decodeURIComponent(text);
+    } catch {
+      return null;
     }
-    return id;
+  }
+
+  function sanitizeSvgMarkup(markup) {
+    let text = String(markup || "");
+    if (!text.trim()) return "";
+    text = text.replace(/<\?xml[\s\S]*?\?>/gi, "");
+    text = text.replace(/<!DOCTYPE[\s\S]*?>/gi, "");
+    text = text.replace(/<!--[\s\S]*?-->/g, "");
+    const blockedPair =
+      /<\s*(script|foreignObject|iframe|object|embed|frame|frameset)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
+    let previous = "";
+    while (previous !== text) {
+      previous = text;
+      text = text.replace(blockedPair, "");
+    }
+    text = text.replace(
+      /<\s*\/?\s*(script|foreignObject|iframe|object|embed|frame|frameset|link|meta|base)\b[^>]*\/?\s*>/gi,
+      ""
+    );
+    text = text.replace(/\s+on[a-zA-Z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g, "");
+    text = text.replace(
+      /\s+((?:xlink:)?href|src|poster)\s*=\s*(["'])\s*(?:javascript|vbscript|data\s*:\s*text\/html)[\s\S]*?\2/gi,
+      ""
+    );
+    text = text.replace(
+      /\s+style\s*=\s*(["'])[\s\S]*?(?:javascript:|vbscript:|expression\s*\(|@import)[\s\S]*?\1/gi,
+      ""
+    );
+    text = text.replace(/\s+xml:base\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    return text.trim();
   }
 
   function push(entry, els = null) {
     if (!entry?.url) return;
     const key = `${entry.kindHint || "image"}:${entry.url}`;
-    const targets = Array.isArray(els) ? els.filter(Boolean) : els ? [els] : [];
-    const stampedIds = [];
-    for (const el of targets) {
-      const domId = stampElement(el);
-      if (domId) stampedIds.push(domId);
-    }
     const existing = byKey.get(key);
     if (existing) {
-      for (const domId of stampedIds) {
-        if (!existing.domIds.includes(domId)) existing.domIds.push(domId);
-      }
       if (entry.symbolId && !existing.symbolId) existing.symbolId = entry.symbolId;
       if (
         (!Number.isFinite(existing.width) || existing.width <= 0) &&
@@ -73,34 +97,36 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
     if (candidates.length >= maxCandidates) return;
     const record = {
       ...entry,
-      domIds: [...new Set(stampedIds)]
+      domIds: []
     };
     byKey.set(key, record);
     candidates.push(record);
   }
 
+  let useHostIndex = null;
+
   /** Visible <svg>/<use> hosts that reference a sprite symbol id. */
   function hostsForSymbolId(symbolId) {
     if (!symbolId) return [];
-    const want = String(symbolId);
-    const hosts = [];
-    const seen = new Set();
-    for (const use of queryAllDeep("use")) {
-      const href = readHref(use);
-      if (!href?.startsWith("#")) continue;
-      let id = "";
-      try {
-        id = decodeURIComponent(href.slice(1));
-      } catch {
-        id = href.slice(1);
+    if (!useHostIndex) {
+      useHostIndex = new Map();
+      for (const use of queryAllDeep("use")) {
+        if (timeExceeded()) break;
+        const href = readHref(use);
+        if (!href?.startsWith("#")) continue;
+        const id = safeDecodeFragmentId(href.slice(1));
+        if (id == null) continue;
+        const host = use.closest?.("svg") || use;
+        if (!host) continue;
+        let hosts = useHostIndex.get(id);
+        if (!hosts) {
+          hosts = [];
+          useHostIndex.set(id, hosts);
+        }
+        if (!hosts.includes(host)) hosts.push(host);
       }
-      if (id !== want) continue;
-      const host = use.closest?.("svg") || use;
-      if (!host || seen.has(host)) continue;
-      seen.add(host);
-      hosts.push(host);
     }
-    return hosts;
+    return useHostIndex.get(String(symbolId)) || [];
   }
 
   function dimFromElement(el) {
@@ -194,19 +220,23 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
   function queryAllDeep(selector, root = document) {
     const out = [];
     const visit = (node) => {
-      if (!node?.querySelectorAll) return;
+      if (!node?.querySelectorAll || timeExceeded()) return;
+      let list;
       try {
-        out.push(...node.querySelectorAll(selector));
+        list = node.querySelectorAll(selector);
       } catch {
-        /* invalid selector in this root */
+        list = [];
       }
+      for (let i = 0; i < list.length; i += 1) out.push(list[i]);
       let children;
       try {
         children = node.querySelectorAll("*");
       } catch {
         return;
       }
-      for (const el of children) {
+      for (let i = 0; i < children.length; i += 1) {
+        if (timeExceeded()) return;
+        const el = children[i];
         if (el.shadowRoot) visit(el.shadowRoot);
       }
     };
@@ -228,7 +258,7 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
   }
 
   function markupToDataUrl(markup) {
-    const withNs = ensureXmlns(markup);
+    const withNs = ensureXmlns(sanitizeSvgMarkup(markup));
     if (!withNs || withNs.length > maxInlineSvgBytes) return null;
     // Require real shapes — bare <use href="#…"> serializes to a blank tile.
     if (!hasDrawableMarkup(withNs)) return null;
@@ -276,7 +306,11 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
       // External sprite file — leave as-is (may still fail in data URL preview).
       if (!href.startsWith("#")) continue;
 
-      const id = decodeURIComponent(href.slice(1));
+      const id = safeDecodeFragmentId(href.slice(1));
+      if (id == null) {
+        use.remove();
+        continue;
+      }
       let ref = null;
       try {
         ref = doc.getElementById(id);
@@ -346,13 +380,14 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
         const firstUse = svgEl.querySelector?.("use");
         const href = firstUse ? readHref(firstUse) : null;
         if (href?.startsWith("#")) {
-          const ref = doc.getElementById(decodeURIComponent(href.slice(1)));
+          const fragmentId = safeDecodeFragmentId(href.slice(1));
+          const ref = fragmentId == null ? null : doc.getElementById(fragmentId);
           const vb = ref?.getAttribute?.("viewBox");
           if (vb) clone.setAttribute("viewBox", vb);
         }
       }
 
-      return new XMLSerializer().serializeToString(clone);
+      return sanitizeSvgMarkup(new XMLSerializer().serializeToString(clone)) || null;
     } catch {
       return null;
     }
@@ -581,8 +616,9 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
           resolveLocalUses(symbolClone, svg.ownerDocument || document);
           inner = new XMLSerializer().serializeToString(symbolClone);
           inner = inner.replace(/^<symbol\b[^>]*>/i, "").replace(/<\/symbol>$/i, "");
+          inner = sanitizeSvgMarkup(inner);
         } catch {
-          inner = symbol.innerHTML || "";
+          inner = "";
         }
         if (!hasDrawableMarkup(inner)) continue;
         const vbAttr = vb ? ` viewBox="${String(vb).replace(/"/g, "&quot;")}"` : "";
@@ -591,24 +627,20 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
         if (!dataUrl) continue;
         const parsed = parseViewBox(vb);
         inlineIndex += 1;
-        // Stamp the sprite host and every visible <use> of this symbol so
-        // highlight can find the icon where it actually appears on the page.
-        const stampTargets = [svg, ...hostsForSymbolId(id)];
-        push(
-          {
-            url: dataUrl,
-            width: parsed?.width ?? null,
-            height: parsed?.height ?? null,
-            viewBox: parsed?.viewBox || vb,
-            source: "inline-svg",
-            kindHint: "icon",
-            format: "svg",
-            filename: inlineFilename(symbol, inlineIndex),
-            symbolId: id || null,
-            fileSize: null
-          },
-          stampTargets
-        );
+        // Keep the use-index warm for later sprite hosts without mutating the page.
+        if (id) hostsForSymbolId(id);
+        push({
+          url: dataUrl,
+          width: parsed?.width ?? null,
+          height: parsed?.height ?? null,
+          viewBox: parsed?.viewBox || vb,
+          source: "inline-svg",
+          kindHint: "icon",
+          format: "svg",
+          filename: inlineFilename(symbol, inlineIndex),
+          symbolId: id || null,
+          fileSize: null
+        });
       }
       if (isSpriteHostOnly(svg, symbols.length)) continue;
     }
@@ -619,7 +651,8 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
       uses.length &&
       uses.every((use) => {
         const href = readHref(use);
-        return href?.startsWith("#") && exportedSymbolIds.has(decodeURIComponent(href.slice(1)));
+        const fragmentId = href?.startsWith("#") ? safeDecodeFragmentId(href.slice(1)) : null;
+        return Boolean(fragmentId) && exportedSymbolIds.has(fragmentId);
       }) &&
       !hasDrawableMarkup(
         (() => {
@@ -642,9 +675,11 @@ window.__prismExtractAssets = function extractAssetsInPage(options = {}) {
         const use = svg.querySelector?.("use");
         const href = use ? readHref(use) : null;
         if (!href?.startsWith("#")) return null;
-        const ref = (svg.ownerDocument || document).getElementById(
-          decodeURIComponent(href.slice(1))
-        );
+        const fragmentId = safeDecodeFragmentId(href.slice(1));
+        const ref =
+          fragmentId == null
+            ? null
+            : (svg.ownerDocument || document).getElementById(fragmentId);
         return parseViewBox(ref?.getAttribute?.("viewBox"));
       })();
     const dims = dimFromElement(svg);

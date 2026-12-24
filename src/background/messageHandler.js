@@ -3,6 +3,13 @@
  * Pure logic — injectable deps so unit tests never hit chrome.downloads.
  */
 
+import { normalizeGenerationCache, estimateCacheBytes, GENERATION_CACHE_MAX_BYTES } from "../core/generationCache.js";
+import {
+  MAX_DOWNLOAD_BASE64_CHARS,
+  MAX_ZIP_TOTAL_BYTES,
+  estimateDownloadPayloadBytes
+} from "../core/downloadLimits.js";
+
 export const ALLOWED_DOWNLOAD_PROTOCOLS = Object.freeze(["http:", "https:", "data:", "blob:"]);
 
 export const COLOR_VIEW_MODES = Object.freeze(["roles", "stack"]);
@@ -15,8 +22,30 @@ export const MESSAGE_TYPES = Object.freeze([
   "prism-color-view-set",
   "prism-download-asset",
   "prism-download-bytes",
-  "prism-image-lightbox-closed"
+  "prism-image-lightbox-closed",
+  "prism-panel-session-bind",
+  "prism-panel-session-verify"
 ]);
+
+const PANEL_SESSION_TOKEN_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isPanelSessionToken(token) {
+  return typeof token === "string" && PANEL_SESSION_TOKEN_RE.test(token);
+}
+
+function isExtensionPageSender(sender, runtimeId) {
+  if (!sender || sender.id !== runtimeId) return false;
+  const url = typeof sender.url === "string" ? sender.url : "";
+  return url.startsWith(`chrome-extension://${runtimeId}/`);
+}
+
+function isContentScriptSender(sender, runtimeId) {
+  if (!sender || sender.id !== runtimeId) return false;
+  if (!Number.isInteger(sender.tab?.id) || sender.tab.id <= 0) return false;
+  const url = typeof sender.url === "string" ? sender.url : "";
+  return Boolean(url) && !url.startsWith("chrome-extension://");
+}
 
 /**
  * Extension-runtime messages must come from this extension.
@@ -25,7 +54,7 @@ export const MESSAGE_TYPES = Object.freeze([
  */
 export function isTrustedExtensionSender(sender, runtimeId) {
   if (!runtimeId || typeof runtimeId !== "string") return false;
-  return Boolean(sender && sender.id === runtimeId);
+  return isExtensionPageSender(sender, runtimeId) || isContentScriptSender(sender, runtimeId);
 }
 
 /**
@@ -83,6 +112,12 @@ export function validateMessageShape(message) {
       if (!message.cache || typeof message.cache !== "object") {
         return { ok: false, error: "invalid-payload" };
       }
+      if (!normalizeGenerationCache(message.cache)) {
+        return { ok: false, error: "invalid-payload" };
+      }
+      if (estimateCacheBytes(message.cache) > GENERATION_CACHE_MAX_BYTES) {
+        return { ok: false, error: "invalid-payload" };
+      }
       break;
     case "prism-generation-cache-clear":
       if (message.pageKey !== undefined && typeof message.pageKey !== "string") {
@@ -114,8 +149,20 @@ export function validateMessageShape(message) {
       if (message.mime !== undefined && typeof message.mime !== "string") {
         return { ok: false, error: "invalid-payload" };
       }
+      if (typeof message.base64 === "string" && message.base64.length > MAX_DOWNLOAD_BASE64_CHARS) {
+        return { ok: false, error: "invalid-payload" };
+      }
+      if (estimateDownloadPayloadBytes(hasBase64 ? message.base64 : message.bytes) > MAX_ZIP_TOTAL_BYTES) {
+        return { ok: false, error: "invalid-payload" };
+      }
       break;
     }
+    case "prism-panel-session-bind":
+    case "prism-panel-session-verify":
+      if (!isPanelSessionToken(message.token)) {
+        return { ok: false, error: "invalid-payload" };
+      }
+      break;
     default:
       break;
   }
@@ -130,6 +177,7 @@ export function validateMessageShape(message) {
  * @property {(url: string, filename?: string) => Promise<{ ok: boolean, error?: string, downloadId?: number }>} downloadAsset
  * @property {(bytes: unknown, mime: string) => { objectUrl: string, revoke: () => void } | { error: string }} createObjectUrlFromBytes
  * @property {string} runtimeId
+ * @property {Map<number, string>} [panelSessions]
  */
 
 /**
@@ -155,15 +203,32 @@ export function dispatchExtensionMessage(message, sender, deps) {
   const type = shape.type;
   const msg = /** @type {Record<string, unknown>} */ (message);
 
+  const contentScriptOnly = type === "prism-panel-session-bind" || type === "prism-image-lightbox-closed";
+  const extensionPageOnly = !contentScriptOnly && type !== "prism-panel-session-verify";
+  if (contentScriptOnly && !isContentScriptSender(sender, deps.runtimeId)) {
+    return { sync: true, response: { ok: false, error: "untrusted-sender" } };
+  }
+  if (type === "prism-panel-session-verify" && !isExtensionPageSender(sender, deps.runtimeId)) {
+    return { sync: true, response: { ok: false, error: "untrusted-sender" } };
+  }
+  if (extensionPageOnly && !isExtensionPageSender(sender, deps.runtimeId)) {
+    return { sync: true, response: { ok: false, error: "untrusted-sender" } };
+  }
+
   switch (type) {
     case "prism-generation-cache-get":
       return {
         sync: true,
         response: { cache: deps.generationCache.get(/** @type {string} */ (msg.pageKey)) || null }
       };
-    case "prism-generation-cache-set":
-      deps.generationCache.set(/** @type {string} */ (msg.pageKey), /** @type {object} */ (msg.cache));
+    case "prism-generation-cache-set": {
+      const normalized = normalizeGenerationCache(msg.cache);
+      if (!normalized) {
+        return { sync: true, response: { ok: false, error: "invalid-payload" } };
+      }
+      deps.generationCache.set(/** @type {string} */ (msg.pageKey), normalized);
       return { sync: true, response: { ok: true } };
+    }
     case "prism-generation-cache-clear":
       if (typeof msg.pageKey === "string" && msg.pageKey) {
         deps.generationCache.delete(msg.pageKey);
@@ -216,6 +281,32 @@ export function dispatchExtensionMessage(message, sender, deps) {
     }
     case "prism-image-lightbox-closed":
       return { sync: true, response: { ok: true } };
+    case "prism-panel-session-bind": {
+      if (!isContentScriptSender(sender, deps.runtimeId) || !deps.panelSessions) {
+        return { sync: true, response: { ok: false, error: "untrusted-sender" } };
+      }
+      deps.panelSessions.set(sender.tab.id, msg.token);
+      return { sync: true, response: { ok: true } };
+    }
+    case "prism-panel-session-verify": {
+      if (!isExtensionPageSender(sender, deps.runtimeId) || !deps.panelSessions) {
+        return { sync: true, response: { ok: false, error: "untrusted-sender" } };
+      }
+      const token = msg.token;
+      const tabId = sender.tab?.id;
+      let matched = false;
+      if (Number.isInteger(tabId) && tabId > 0) {
+        matched = deps.panelSessions.get(tabId) === token;
+      } else {
+        for (const value of deps.panelSessions.values()) {
+          if (value === token) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      return { sync: true, response: { ok: matched } };
+    }
     default:
       return { sync: true, response: { ok: false, error: "unknown-type" } };
   }

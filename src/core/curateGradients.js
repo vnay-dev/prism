@@ -191,6 +191,17 @@ function isNearWhiteCssColor(color) {
   return false;
 }
 
+/** Reject picker/page CSS that is not a single gradient function. */
+export function isSafeGradientCss(css) {
+  if (typeof css !== "string") return false;
+  const value = css.trim();
+  if (!value || value.length > 2000) return false;
+  if (/url\s*\(/i.test(value) || /expression\s*\(/i.test(value) || /[;{}]/.test(value)) {
+    return false;
+  }
+  return Boolean(parseCssGradient(value)?.stops?.length);
+}
+
 /** Hide overlay tiles that would paint as an empty white bar. */
 export function shouldShowGradientTile(css) {
   const parsed = parseCssGradient(String(css || "").trim());

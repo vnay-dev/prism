@@ -68,6 +68,15 @@ Popup (Images / Icons tabs)  →  grid · lightbox · download / multi-select ZI
 collection loop — so a page with an unusually large number of already-rendered `<img>`/`<use>`/background-image
 elements can't make the scan run long.
 
+### Trust, lifecycle, and review contracts
+
+The in-page panel is an extension iframe hosted by a content script, not a trusted child of the website.
+Control traffic uses a content-script `MessageChannel` plus a service-worker bind token. The panel host is
+owned through `data-prism-panel-host` and closed Shadow DOM. Extraction, cache, highlight, ZIP, and download
+paths stay bounded and cleaned up. The durable list of these contracts, and the rule that review fixes must
+update gates, is [`QUALITY.md`](./QUALITY.md). CI enforces the load-bearing patterns with
+`npm run security:invariants`.
+
 ### Gradient pipeline
 
 ```
@@ -613,6 +622,7 @@ Per-site scores (0–10) computed against known brand reference colors:
 
 ```bash
 npm test                 # All tests including benchmark
+npm run security:invariants  # Review-hardened production contracts
 npm run test:benchmark   # Benchmark only
 npm run benchmark:lock   # Regenerate lockfile (intentional changes only)
 ```

@@ -145,7 +145,7 @@ Extracted palettes, fonts, gradients, and asset lists are kept **only on your de
 - The worker’s `prism-generation-cache-clear` message can delete one page key when invoked; the panel close path does not currently send it.
 - Full process / worker restart drops the in-memory map.
 
-**Local preference storage:** when you use “preview on page,” Prism may write a small per-page preference (`enabled` + timestamp) under a key derived from that page’s origin and path in `chrome.storage.local`. That preference stays on your device; Prism does not sync it to remote servers. Prism may also store a random analytics client id and session timestamps in `chrome.storage.local` for GA4 (see [Product analytics (GA4)](#product-analytics-ga4)). Generation results (palettes, fonts, assets) are still **not** written to `chrome.storage` — only the in-memory service-worker cache and whatever you explicitly download or copy.
+**Local preference storage:** when you use “preview on page,” Prism may write a small per-page preference (`enabled` + timestamp) under a key derived from that page’s origin and path in `chrome.storage.local`. Prism keeps at most 80 of those keys and drops entries older than 90 days. That preference stays on your device; Prism does not sync it to remote servers. Prism may also store a random analytics client id and session timestamps in `chrome.storage.local` for GA4 (see [Product analytics (GA4)](#product-analytics-ga4)). Generation results (palettes, fonts, assets) are still **not** written to `chrome.storage` — only the in-memory service-worker cache and whatever you explicitly download or copy.
 
 ## Children
 
