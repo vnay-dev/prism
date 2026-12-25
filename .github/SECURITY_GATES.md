@@ -32,6 +32,9 @@ All jobs must pass for the workflow to succeed. The `quality` job runs tests, pr
 ### Secrets
 - Any Gitleaks detection fails the job.
 - Output uses `--redact` so secret material is not printed in full.
+- CI loads [`.gitleaks.toml`](../.gitleaks.toml), which must extend the default ruleset (`useDefault = true`). Do not disable default detectors.
+- The only allowlisted value is the RFC 4122 example UUID that historical test commits used as a panel-session fixture. Production session tokens come from `crypto.randomUUID()` and must never be committed. Keep that allowlist scoped to `generic-api-key`, those two test files, and that exact UUID.
+- A confirmed real secret still requires removal, credential rotation, and history rewrite if it was committed.
 
 ## Approving a new permission
 
@@ -93,7 +96,7 @@ node scripts/security/check-dependency-security.mjs
 Secret scanning (optional local install of [Gitleaks](https://github.com/gitleaks/gitleaks)):
 
 ```bash
-gitleaks detect --source . --verbose --redact --exit-code 1
+gitleaks detect --source . --config .gitleaks.toml --verbose --redact --exit-code 1
 ```
 
 Semgrep (same digest-pinned image CI uses):

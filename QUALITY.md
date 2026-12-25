@@ -95,6 +95,17 @@ release-blocking classes always do.
   including `view-source:`, `file:`, `data:`, `blob:`, `chrome-untrusted://`,
   and `chrome-search://`.
 
+### Secret scanning
+
+- Gitleaks must keep the default ruleset. `.gitleaks.toml` extends defaults
+  and must not disable detectors.
+- The historical panel-session fixture UUID may be allowlisted only for
+  `generic-api-key` in `tests/panelMessages.test.js` and
+  `tests/messageHandler.test.js`. Do not broaden that allowlist to other
+  paths, rules, or values.
+- Current tests generate session fixtures with `crypto.randomUUID()`. Do not
+  commit live session tokens.
+
 ### Privacy, storage, and URL allowlists
 
 - Lightbox `img.src` accepts only `http:`, `https:`, `data:`, and `blob:`.

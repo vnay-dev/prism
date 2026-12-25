@@ -244,7 +244,7 @@ test("lightbox closed and download-bytes remain available to trusted senders", a
 
 test("panel session bind is limited to content scripts and verify to extension pages", () => {
   const { deps } = makeDeps();
-  const token = "123e4567-e89b-42d3-a456-426614174000";
+  const token = crypto.randomUUID();
   const contentSender = {
     id: RUNTIME_ID,
     url: "https://example.com/app",

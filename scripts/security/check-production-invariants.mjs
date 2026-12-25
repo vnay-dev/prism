@@ -200,6 +200,71 @@ export function collectInvariantFailures(root = defaultRoot) {
   const quality = read(root, "QUALITY.md");
   requireMatch(failures, "QUALITY.md", quality, /Review learning loop/, "quality spec must keep the review learning loop");
 
+  const gitleaks = read(root, ".gitleaks.toml");
+  requireMatch(
+    failures,
+    ".gitleaks.toml",
+    gitleaks,
+    /\[extend\][\s\S]*useDefault\s*=\s*true/,
+    "gitleaks config must extend the default ruleset"
+  );
+  forbidMatch(
+    failures,
+    ".gitleaks.toml",
+    gitleaks,
+    /disabledRules\s*=/,
+    "gitleaks config must not disable default detectors"
+  );
+  requireMatch(
+    failures,
+    ".gitleaks.toml",
+    gitleaks,
+    /targetRules\s*=\s*\["generic-api-key"\]/,
+    "historical fixture allowlist must stay scoped to generic-api-key"
+  );
+  requireMatch(
+    failures,
+    ".gitleaks.toml",
+    gitleaks,
+    /\^123e4567-e89b-42d3-a456-426614174000\$/,
+    "historical panel-session fixture UUID must stay exactly allowlisted"
+  );
+  requireMatch(
+    failures,
+    ".gitleaks.toml",
+    gitleaks,
+    /tests\/panelMessages\\\.test\\\.js\$/,
+    "historical fixture allowlist must stay limited to panelMessages.test.js"
+  );
+  requireMatch(
+    failures,
+    ".gitleaks.toml",
+    gitleaks,
+    /tests\/messageHandler\\\.test\\\.js\$/,
+    "historical fixture allowlist must stay limited to messageHandler.test.js"
+  );
+  forbidMatch(
+    failures,
+    ".gitleaks.toml",
+    gitleaks,
+    /src\//,
+    "gitleaks allowlist must not cover extension source files"
+  );
+  requireMatch(
+    failures,
+    "tests/panelMessages.test.js",
+    read(root, "tests/panelMessages.test.js"),
+    /crypto\.randomUUID\(\)/,
+    "panel message tests must generate session fixtures at runtime"
+  );
+  requireMatch(
+    failures,
+    "tests/messageHandler.test.js",
+    read(root, "tests/messageHandler.test.js"),
+    /crypto\.randomUUID\(\)/,
+    "message handler tests must generate session fixtures at runtime"
+  );
+
   return failures;
 }
 
