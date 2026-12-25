@@ -1,10 +1,10 @@
-# Prism - Color Palette & Font Extractor
+# Prism: Color Palette Extractor & Font Finder
 
-Extract website color palettes, find fonts, copy CSS or paste to Figma, and download images & SVG icons — all in one click.
+Extract any website's color palette, paste to Figma, copy CSS, find fonts, and download images & SVG icons. Runs locally.
 
 Chrome extension that extracts a curated **8-color design palette**, **font families**, **images**, and **icons** from any live web page. Colors are sampled from rendered DOM styles (backgrounds, text, borders, icons, gradients), clustered, scored, and assigned semantic roles. Typography is sampled from computed `font-family` and `font-weight` on visible text, then ranked and filtered so you get the families and weights that actually matter on the page.
 
-**Version:** 0.10.1 · [Release notes](./RELEASE_NOTES.md)
+**Version:** 0.10.2 · [Release notes](./RELEASE_NOTES.md)
 
 ## Features
 
@@ -70,7 +70,7 @@ Build an upload-ready ZIP (runtime files only — no tests, scripts, or `node_mo
 npm run package:store
 ```
 
-Output: `dist/prism-0.10.1.zip`
+Output: `dist/prism-0.10.2.zip`
 
 **Privacy policy:** See [PRIVACY.md](./PRIVACY.md). Host it at a public URL (for example GitHub Pages on this repo) and paste that link into the Chrome Web Store listing.
 

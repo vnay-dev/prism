@@ -1,6 +1,7 @@
 {
   "name": "prism-chrome-ext",
-  "version": "0.10.1",
+  "version": "0.10.2",
+  "description": "Prism: Color Palette Extractor & Font Finder — Chrome extension to extract website color palettes, fonts, images and SVG icons.",
   "private": true,
   "type": "module",
   "scripts": {
