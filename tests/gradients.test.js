@@ -8,7 +8,8 @@ import {
   curateGradients,
   gradientKind,
   previewGradientCss,
-  shouldShowGradientTile
+  shouldShowGradientTile,
+  isSafeGradientCss
 } from "../src/core/curateGradients.js";
 import {
   parseCssGradient,
@@ -182,4 +183,37 @@ test("buildRoleSections appends Gradients after color roles", () => {
   assert.equal(sections[3].rows[0].tiles[0].css, "linear-gradient(to right, #f00, #00f)");
   // Grid view uses the same square tile geometry as color swatches.
   assert.equal(sections[3].rows[0].height, sections[0].rows[0].height);
+});
+
+test("isSafeGradientCss accepts gradient functions and rejects injected CSS", () => {
+  assert.equal(isSafeGradientCss("linear-gradient(90deg, #f00, #00f)"), true);
+  assert.equal(isSafeGradientCss("radial-gradient(circle, red, blue)"), true);
+  assert.equal(isSafeGradientCss("url(https://evil.example/x)"), false);
+  assert.equal(isSafeGradientCss("linear-gradient(red, blue); background: url(https://x)"), false);
+  assert.equal(isSafeGradientCss("red"), false);
+  assert.equal(isSafeGradientCss(""), false);
+});
+
+test("previewGradientCss rescales absolute px stops so a small tile shows the whole blend", () => {
+  const css =
+    "linear-gradient(rgb(255, 255, 255) 0px, rgb(255, 255, 255) 80px, rgb(128, 128, 128) 300px)";
+  const parsed = parseCssGradient(css);
+  assert.deepEqual(
+    parsed.stops.map((s) => Math.round(s.offset * 100)),
+    [0, 27, 100]
+  );
+  const preview = previewGradientCss(css);
+  assert.doesNotMatch(preview, /px\b.*px\b/);
+  assert.match(preview, /%/);
+});
+
+test("previewGradientCss blends near-hard stops instead of showing a split", () => {
+  const css = "linear-gradient(180deg, #ffffff 40%, #808080 45%)";
+  const preview = previewGradientCss(css);
+  assert.equal(preview, "linear-gradient(180deg, #ffffff 0%, #808080 100%)");
+});
+
+test("previewGradientCss emits monotonic percentage stops for normal gradients", () => {
+  const preview = previewGradientCss("linear-gradient(90deg, red 0%, blue 50%, lime 100%)");
+  assert.match(preview, /^linear-gradient\(90deg, red 0%, blue 50%, lime 100%\)$/);
 });

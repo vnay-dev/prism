@@ -1,13 +1,16 @@
 import { createDownloadUrlFromBytes } from "../core/downloadBytesUrl.js";
+import { createBoundedGenerationCache } from "../core/generationCache.js";
+import { isUnsupportedPageUrl } from "../core/restrictedUrls.js";
 import { createRuntimeMessageListener, validateDownloadUrl } from "./messageHandler.js";
 
-const RESTRICTED_PREFIXES = ["chrome://", "chrome-extension://", "edge://", "about:", "devtools://"];
-
 const IS_DEV_BUILD = /\bdev\b/i.test(chrome.runtime.getManifest().name);
+const PENDING_DOWNLOADS_KEY = "prism.pendingDownloads";
 
 /** In-memory page results so reopening Prism on the same tab can skip a re-scan. */
-const generationCacheByPage = new Map();
+const generationCacheByPage = createBoundedGenerationCache();
 const colorViewModeByExtension = { value: "roles" };
+/** Tab-scoped bind tokens for the in-page panel MessageChannel handshake. */
+const panelSessionByTab = new Map();
 
 function applyBuildBadge() {
   if (!IS_DEV_BUILD) return;
@@ -24,12 +27,86 @@ applyBuildBadge();
 const pendingDownloads = new Map();
 const downloadsApi = chrome.downloads;
 
+function sessionStore() {
+  return chrome.storage?.session || null;
+}
+
+async function readPendingDownloadIds() {
+  const store = sessionStore();
+  if (!store?.get) return [];
+  try {
+    const data = await store.get(PENDING_DOWNLOADS_KEY);
+    const ids = data?.[PENDING_DOWNLOADS_KEY];
+    return Array.isArray(ids) ? ids.filter((id) => Number.isInteger(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writePendingDownloadIds(ids) {
+  const store = sessionStore();
+  if (!store?.set) return;
+  try {
+    await store.set({ [PENDING_DOWNLOADS_KEY]: [...new Set(ids)] });
+  } catch {
+    /* session storage may be unavailable */
+  }
+}
+
+async function rememberPendingDownload(downloadId) {
+  const ids = await readPendingDownloadIds();
+  ids.push(downloadId);
+  await writePendingDownloadIds(ids);
+}
+
+async function forgetPendingDownload(downloadId) {
+  const ids = (await readPendingDownloadIds()).filter((id) => id !== downloadId);
+  await writePendingDownloadIds(ids);
+}
+
 function settleDownload(downloadId, result) {
   const pending = pendingDownloads.get(downloadId);
-  if (!pending) return;
+  if (!pending) {
+    void forgetPendingDownload(downloadId);
+    return;
+  }
   pendingDownloads.delete(downloadId);
   clearTimeout(pending.timer);
   pending.resolve(result);
+  void forgetPendingDownload(downloadId);
+}
+
+function watchDownload(downloadId, resolve) {
+  const scheduleCheck = () =>
+    setTimeout(() => {
+      if (!pendingDownloads.has(downloadId)) return;
+      if (!downloadsApi.search) {
+        settleDownload(downloadId, { ok: false, error: "interrupted" });
+        return;
+      }
+      downloadsApi.search({ id: downloadId }, (items) => {
+        if (!pendingDownloads.has(downloadId)) return;
+        const item = items?.[0];
+        if (item?.state === "complete") {
+          settleDownload(downloadId, { ok: true, downloadId });
+          return;
+        }
+        if (!item || item.state === "interrupted") {
+          settleDownload(downloadId, {
+            ok: false,
+            error: item?.error === "USER_CANCELED" ? "denied" : "interrupted"
+          });
+          return;
+        }
+        const pending = pendingDownloads.get(downloadId);
+        if (pending) pending.timer = scheduleCheck();
+      });
+    }, 60000);
+
+  pendingDownloads.set(downloadId, {
+    resolve: resolve || (() => {}),
+    timer: scheduleCheck()
+  });
 }
 
 if (downloadsApi?.onChanged) {
@@ -47,6 +124,24 @@ if (downloadsApi?.onChanged) {
     }
   });
 }
+
+async function restorePendingDownloads() {
+  const ids = await readPendingDownloadIds();
+  if (!ids.length || !downloadsApi?.search) return;
+  for (const downloadId of ids) {
+    if (pendingDownloads.has(downloadId)) continue;
+    downloadsApi.search({ id: downloadId }, (items) => {
+      const item = items?.[0];
+      if (!item || item.state === "complete" || item.state === "interrupted") {
+        void forgetPendingDownload(downloadId);
+        return;
+      }
+      watchDownload(downloadId, () => {});
+    });
+  }
+}
+
+void restorePendingDownloads();
 
 function downloadAssetViaApi(url, filename) {
   return new Promise((resolve) => {
@@ -83,14 +178,8 @@ function downloadAssetViaApi(url, filename) {
           return;
         }
 
-        const timer = setTimeout(() => {
-          settleDownload(downloadId, { ok: false, error: "interrupted" });
-        }, 60000);
-
-        pendingDownloads.set(downloadId, {
-          resolve,
-          timer
-        });
+        void rememberPendingDownload(downloadId);
+        watchDownload(downloadId, resolve);
       });
     } catch (error) {
       resolve({ ok: false, error: error?.message || "download-failed" });
@@ -103,19 +192,33 @@ const messageDeps = {
   colorViewMode: colorViewModeByExtension,
   downloadAsset: downloadAssetViaApi,
   createObjectUrlFromBytes: createDownloadUrlFromBytes,
-  runtimeId: chrome.runtime.id
+  runtimeId: chrome.runtime.id,
+  panelSessions: panelSessionByTab
 };
 
 chrome.runtime.onMessage.addListener(createRuntimeMessageListener(messageDeps));
+
+if (chrome.tabs?.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    generationCacheByPage.deleteForTab(tabId);
+    panelSessionByTab.delete(tabId);
+  });
+}
+
+if (chrome.tabs?.onUpdated) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.url || changeInfo.status === "loading") {
+      generationCacheByPage.deleteForTab(tabId);
+      panelSessionByTab.delete(tabId);
+    }
+  });
+}
 
 chrome.action.onClicked.addListener(async (tab) => {
   if (!tab?.id) return;
 
   const url = tab.url || "";
-  const isRestricted =
-    !url ||
-    url === "about:blank" ||
-    RESTRICTED_PREFIXES.some((prefix) => url.startsWith(prefix));
+  const isRestricted = isUnsupportedPageUrl(url);
   const popupUrl = chrome.runtime.getURL(
     isRestricted ? "src/popup/index.html?context=restricted" : "src/popup/index.html"
   );

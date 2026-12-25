@@ -1,4 +1,6 @@
 import { USAGE_ROLE_LABELS, USAGE_ROLE_ORDER, primaryUsageRole } from "../core/usageRoles.js";
+import { copyTextToClipboard } from "./clipboardText.js";
+import { ERROR_MESSAGES } from "./errors.js";
 import { formatExportTitle } from "./exportPaletteImage.js";
 
 /**
@@ -160,6 +162,9 @@ export function buildPaletteCss(swatches, options = {}) {
  */
 export async function copyPaletteCss(swatches, options = {}) {
   const css = buildPaletteCss(swatches, options);
-  await navigator.clipboard.writeText(css);
+  const copied = await copyTextToClipboard(css);
+  if (!copied) {
+    throw new Error(ERROR_MESSAGES.COPY_FAILED);
+  }
   return css;
 }

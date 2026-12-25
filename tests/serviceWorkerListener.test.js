@@ -40,6 +40,7 @@ function makeListener() {
     generationCache,
     colorViewMode,
     runtimeId: RUNTIME_ID,
+    panelSessions: new Map(),
     downloadAsset: async (url, filename) => {
       downloads.push({ url, filename });
       return { ok: true, downloadId: downloads.length };
@@ -98,14 +99,15 @@ test("listener wiring: popup sender can cache get/set and colour-view", async ()
     sender
   );
   assert.deepEqual(setResult.response, { ok: true });
-  assert.equal(generationCache.get(cache.pageKey), cache);
+  assert.deepEqual(generationCache.get(cache.pageKey).palette, cache.palette);
 
   const getResult = await callListener(
     listener,
     { type: "prism-generation-cache-get", pageKey: cache.pageKey },
     sender
   );
-  assert.deepEqual(getResult.response, { cache });
+  assert.deepEqual(getResult.response.cache.palette, cache.palette);
+  assert.equal(getResult.response.cache.pageKey, cache.pageKey);
 
   const viewSet = await callListener(
     listener,

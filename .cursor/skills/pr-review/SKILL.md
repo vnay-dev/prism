@@ -106,6 +106,7 @@ Only load what the changed files touch. Typical sources in this repo:
 | `RELEASE_NOTES.md` | Claimed user-visible changes |
 | `benchmark/README.md` + `benchmark/lockfile.json` | Palette regression / intentional baseline updates |
 | `.github/SECURITY_GATES.md` | Permissions, CI gates, security scripts |
+| `QUALITY.md` | Review-hardened production invariants and the learning-loop contract |
 | Adjacent tests under `tests/` | Expected contracts for the changed module |
 | In-code comments / JSDoc near the hunk | Local invariants the author documented |
 
@@ -125,6 +126,13 @@ For each meaningful change, ask:
 Flag **spec mismatches** only when you can point to the specific doc section,
 comment, or test that conflicts. If the docs are silent, say so and continue
 with other dimensions — do not fabricate a “requirement.”
+
+Treat `QUALITY.md` as a spec. If `npm run security:invariants` and `npm test`
+pass, do **not** re-report a historical finding that `QUALITY.md` already
+covers. Do flag a regression, a weakened/deleted gate, or a new defect those
+invariants do not cover. If a PR fixes a review finding that is a class of
+defect but does not update `QUALITY.md` and the invariant gate, record that as
+a confirmed process/spec gap.
 
 Missing or weak **test coverage** is not automatically a confirmed functional
 defect. Record coverage gaps under residual risks or as a separate
@@ -203,6 +211,7 @@ node --test tests/<relevant>.test.js
 
 npm run security:permissions   # if manifest / permissions changed
 npm run security:deps          # if dependencies changed
+npm run security:invariants    # always, unless the change is docs-only
 npm run package:store          # if packaging / manifest / icons paths changed
 ```
 
@@ -297,6 +306,7 @@ performance issues.”>
 | Check | Result |
 |-------|--------|
 | `npm test` | pass / fail / not run (<reason>) |
+| `npm run security:invariants` | pass / fail / not run (<reason>) |
 | `npm run security:permissions` | pass / fail / not run (<reason>) |
 | … | … |
 

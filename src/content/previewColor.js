@@ -22,7 +22,7 @@
   ];
 
   function isPrismElement(el) {
-    return Boolean(el?.closest?.("#prism-panel-host"));
+    return Boolean(el?.closest?.("[data-prism-panel-host]"));
   }
 
   function parseHex(hex) {
@@ -53,17 +53,13 @@
     return `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`;
   }
 
-  function parseCssColor(raw) {
-    const value = String(raw || "").trim();
-    if (!value || value === "transparent" || value === "rgba(0, 0, 0, 0)" || value === "none") {
-      return null;
-    }
+  let colorProbe = null;
 
+  function parseNormalizedCssColor(value) {
     const hex = parseHex(value);
     if (hex && /^#/i.test(value)) return hex;
     if (hex && /^[0-9A-Fa-f]{3}$|^[0-9A-Fa-f]{6}$/.test(value)) return hex;
 
-    // Comma rgb/rgba: rgb(255, 0, 0) / rgba(255, 0, 0, 0.5)
     const comma = value.match(
       /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+)\s*)?\)$/i
     );
@@ -77,7 +73,6 @@
       };
     }
 
-    // Modern space-separated: rgb(255 0 0) / rgb(255 0 0 / 0.5)
     const modern = value.match(
       /^rgba?\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+%?))?\s*\)$/i
     );
@@ -93,6 +88,35 @@
         g: Math.round(Number(modern[2])),
         b: Math.round(Number(modern[3]))
       };
+    }
+
+    return null;
+  }
+
+  function parseCssColor(raw) {
+    const value = String(raw || "").trim();
+    if (!value || value === "transparent" || value === "rgba(0, 0, 0, 0)" || value === "none") {
+      return null;
+    }
+
+    const direct = parseNormalizedCssColor(value);
+    if (direct) return direct;
+
+    try {
+      if (!colorProbe) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1;
+        canvas.height = 1;
+        colorProbe = canvas.getContext("2d");
+      }
+      if (colorProbe) {
+        colorProbe.fillStyle = "#000000";
+        colorProbe.fillStyle = value;
+        const normalized = String(colorProbe.fillStyle || "").trim();
+        if (normalized && normalized !== value) return parseNormalizedCssColor(normalized);
+      }
+    } catch {
+      /* canvas color parsing unavailable */
     }
 
     return null;
@@ -305,10 +329,28 @@
     });
   }
 
+  function collectCssVarOwners(deadline) {
+    const owners = [document.documentElement, document.body].filter(Boolean);
+    if (!document.body) return owners;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+      acceptNode(el) {
+        if (shouldSkipElement(el)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    while (walker.nextNode() && performance.now() < deadline) {
+      const el = walker.currentNode;
+      if (owners.includes(el)) continue;
+      const inline = el.getAttribute?.("style") || "";
+      if (inline.includes("--")) owners.push(el);
+    }
+    return owners;
+  }
+
   function applyCssVarPreview(fromRgb, toCss, state, owner) {
-    const roots = [document.documentElement, document.body].filter(Boolean);
-    let painted = 0;
     const deadline = performance.now() + MATCH_BUDGET_MS;
+    const roots = collectCssVarOwners(deadline);
+    let painted = 0;
     for (const root of roots) {
       if (performance.now() >= deadline) break;
       const styles = getComputedStyle(root);

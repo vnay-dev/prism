@@ -7,13 +7,14 @@ Blocking checks run on every push to `dev`/`main`, every PR targeting those bran
 | Gate | Job | Blocks when | How to fix |
 |------|-----|-------------|------------|
 | Unit + benchmark tests | `quality` | Any test failure | Fix code or update fixtures; do **not** regenerate `benchmark/lockfile.json` unless the palette change is intentional (`npm run benchmark:lock`). |
+| Production invariants | `quality` | `npm run security:invariants` finds a missing required pattern or a forbidden regression | Restore the `QUALITY.md` contract; do not weaken the checker to silence a real regression. |
 | Store package build | `quality` | `npm run package:store` fails | Restore required `manifest.json` / `icons` / `src` paths. |
 | Secret scanning (Gitleaks) | `security` | Confirmed secret in the git history or working tree | Remove the secret, rotate the credential, rewrite history if it was committed. Logs redact secret values (`--redact`). |
 | Extension permissions allowlist | `security` | Manifest capabilities differ from the approved allowlist | See [Approving a new permission](#approving-a-new-permission). |
 | Dependency audit | `security` | Declared deps without a lockfile, or `npm audit` findings at **high** or **critical** | Add `package-lock.json` when introducing deps; upgrade/replace vulnerable packages. Moderate/low do not fail CI. |
 | Static analysis (Semgrep) | `sast` | Any **ERROR**-severity finding from `p/javascript` or `p/security-audit` | Fix the code, or narrow the pattern if the finding is incorrect (prefer fixing over ignoring). WARNING/INFO are not scanned for failure. |
 
-All three jobs must pass for the workflow to succeed.
+All jobs must pass for the workflow to succeed. The `quality` job runs tests, production invariants, and the store package build.
 
 ## Severity policies
 
@@ -31,6 +32,9 @@ All three jobs must pass for the workflow to succeed.
 ### Secrets
 - Any Gitleaks detection fails the job.
 - Output uses `--redact` so secret material is not printed in full.
+- CI loads [`.gitleaks.toml`](../.gitleaks.toml), which must extend the default ruleset (`useDefault = true`). Do not disable default detectors.
+- The only allowlisted value is the RFC 4122 example UUID that historical test commits used as a panel-session fixture. Production session tokens come from `crypto.randomUUID()` and must never be committed. Keep that allowlist scoped to `generic-api-key`, those two test files, and that exact UUID.
+- A confirmed real secret still requires removal, credential rotation, and history rewrite if it was committed.
 
 ## Approving a new permission
 
@@ -43,7 +47,7 @@ Current Manifest V3 permissions are intentional and minimal:
 | `clipboardWrite` | Copy palette SVG/CSS / font names / SVG icon markup on user action |
 | `downloads` | Save original image/icon URLs the user explicitly downloads (no host permissions) |
 | `storage` | Remember the per-page “preview on page” preference in `chrome.storage.local` |
-| `web_accessible_resources` → `<all_urls>` | Load the in-page panel iframe on sites the user visits (not ambient host access) |
+| `web_accessible_resources` → `<all_urls>` | Load the narrowed panel/picker iframe files on sites the user visits (not ambient host access). Resources stay limited to popup HTML/JS/CSS/assets and `src/core/*.js`, with `use_dynamic_url`. |
 
 Prism does **not** use `host_permissions`, `optional_permissions`, or `optional_host_permissions`.
 
@@ -58,12 +62,18 @@ Removing an approved capability also requires updating the allowlist in the same
 
 ## Runtime message validation
 
-The service worker accepts only known message types from this extension
-(`sender.id === chrome.runtime.id`), validates required payload fields, and
-restricts `prism-download-asset` URLs to `http:`, `https:`, `data:`, and `blob:`.
-Logic lives in `src/background/messageHandler.js` and is covered by
+The service worker accepts only known message types from this extension,
+authorizes senders by role (extension page vs content script), validates
+required payload fields, schema-checks generation-cache writes, caps
+`prism-download-bytes` payloads, and restricts `prism-download-asset` URLs to
+`http:`, `https:`, `data:`, and `blob:`. Logic lives in
+`src/background/messageHandler.js` and is covered by
 `tests/messageHandler.test.js` and `tests/serviceWorkerListener.test.js`.
 These checks complement — and do not replace — the manifest permission allowlist above.
+
+Review-hardened contracts live in [`QUALITY.md`](../QUALITY.md). After fixing a
+review finding that is a class of defect, update that spec and
+`npm run security:invariants` in the same change.
 
 ## Service-worker module packaging
 
@@ -78,6 +88,7 @@ is missing from the package tree or the store ZIP. This keeps
 npm test
 npm run package:store
 npm run security:sw-imports
+npm run security:invariants
 node scripts/security/check-extension-permissions.mjs
 node scripts/security/check-dependency-security.mjs
 ```
@@ -85,7 +96,7 @@ node scripts/security/check-dependency-security.mjs
 Secret scanning (optional local install of [Gitleaks](https://github.com/gitleaks/gitleaks)):
 
 ```bash
-gitleaks detect --source . --verbose --redact --exit-code 1
+gitleaks detect --source . --config .gitleaks.toml --verbose --redact --exit-code 1
 ```
 
 Semgrep (same digest-pinned image CI uses):

@@ -421,7 +421,10 @@ test("ZIP/batch page fetch keeps credentials include (privacy disclosure lock)",
   const { dirname, join } = await import("node:path");
   const root = dirname(dirname(fileURLToPath(import.meta.url)));
   const src = readFileSync(join(root, "src/popup/downloadAsset.js"), "utf8");
-  assert.match(src, /credentials:\s*"include"/);
+  // First try keeps credentials for http(s); the only retry drops them (ACAO: * rejects credentialed CORS).
+  assert.match(src, /attempt\(isBlob\s*\?\s*"omit"\s*:\s*"include"\)/);
+  assert.match(src, /attempt\("omit"\)/);
+  assert.doesNotMatch(src, /credentials:\s*"include"\s*,\s*cache/);
   assert.match(src, /cache:\s*"force-cache"/);
 });
 
@@ -485,4 +488,14 @@ test("buildZipStore writes a readable STORE archive", () => {
   const eocd = zip.byteLength - 22;
   assert.equal(view.getUint32(eocd, true), 0x06054b50);
   assert.equal(view.getUint16(eocd + 8, true), 1);
+});
+
+test("dataUrlToSvgMarkup tolerates stray % and raw unencoded svg payloads", async () => {
+  const { dataUrlToSvgMarkup, extractSvgRoot } = await import("../src/core/inlineSvg.js");
+  const raw = 'data:image/svg+xml;utf8,<svg width="100%" fill="%230066BE" xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1"/></svg>';
+  const markup = dataUrlToSvgMarkup(raw);
+  assert.match(markup, /width="100%"/);
+  assert.match(markup, /fill="#0066BE"/);
+  assert.equal(extractSvgRoot('<!-- gen --><!DOCTYPE svg><svg a="1"></svg>\n'), '<svg a="1"></svg>');
+  assert.equal(extractSvgRoot("no svg here"), "");
 });

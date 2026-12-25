@@ -132,8 +132,20 @@
     return { closed: wasOpen };
   };
 
+  function normalizeLightboxUrl(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    try {
+      const parsed = new URL(raw);
+      if (!["http:", "https:", "data:", "blob:"].includes(parsed.protocol)) return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
   window.__prismOpenImageLightbox = function openPrismImageLightbox(url) {
-    if (!url || typeof url !== "string") return { ok: false };
+    const safeUrl = normalizeLightboxUrl(url);
+    if (!safeUrl) return { ok: false };
     // Replace without notifying — opening a new preview isn't a user dismiss.
     window.__prismCloseImageLightbox({ notify: false });
     ensureStyles();
@@ -150,7 +162,7 @@
 
     const img = document.createElement("img");
     img.className = "prism-lightbox-image";
-    img.src = url;
+    img.src = safeUrl;
     img.alt = "";
 
     const closeBtn = document.createElement("button");

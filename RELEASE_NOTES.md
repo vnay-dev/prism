@@ -1,5 +1,55 @@
 # Release notes
 
+## 0.10.1 — Copy works when a site blocks the Clipboard API
+
+**Date:** December 25, 2026
+
+### Fixed
+
+- **Copy CSS** — copying palette CSS no longer fails with a Clipboard permissions-policy error on sites that block the Clipboard API. Copy stays on the extracted palette instead of resetting the panel.
+- **Copy actions** — hex, gradient CSS, font names, palette SVG, and icon SVG copy use the same fallback, so a blocked Clipboard API no longer stops those copies either.
+
+### Package
+
+```bash
+npm run package:store
+# → dist/prism-0.10.1.zip
+```
+
+---
+
+## 0.10.0 — Font hover inspector & more reliable icon copy
+
+**Date:** December 25, 2026
+
+### New
+
+- **Font hover inspector** — on the Fonts tab, hover any text on the page to highlight it and see its family, size, weight, line height, letter spacing, and color.
+
+### Fixed
+
+- **Gradient tiles** — tiles now show the full blend on first paint, including gradients whose stops were stored in pixels, instead of looking like hard color splits until you open the editor.
+- **Copy SVG** — icon copy succeeds more often, including SVG data URLs with unescaped characters and files that start with a comment or doctype.
+- **Fonts tab layout** — the font list no longer collapses when the panel is still sizing itself.
+
+### Improved
+
+- **Gradient editor** — named and modern CSS stop colors resolve to their real color instead of falling back to gray.
+
+### Technical
+
+- New modules: `src/content/inspectFontText.js`, `src/popup/clipboardText.js`.
+- Page asset fetches still try cookies first, then retry once without them when a site’s CORS policy rejects credentialed requests.
+
+### Package
+
+```bash
+npm run package:store
+# → dist/prism-0.10.0.zip
+```
+
+---
+
 ## 0.9.0 — Product analytics & clearer gradient tiles
 
 **Date:** November 30, 2026

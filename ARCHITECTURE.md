@@ -68,6 +68,16 @@ Popup (Images / Icons tabs)  →  grid · lightbox · download / multi-select ZI
 collection loop — so a page with an unusually large number of already-rendered `<img>`/`<use>`/background-image
 elements can't make the scan run long.
 
+### Trust, lifecycle, and review contracts
+
+The in-page panel is an extension iframe hosted by a content script, not a trusted child of the website.
+Control traffic uses a content-script `MessageChannel` plus a service-worker bind token. The panel host is
+owned through `data-prism-panel-host` and closed Shadow DOM. The iframe delegates `clipboard-write`; text
+copy still goes through `copyTextToClipboard` because a host page Permissions Policy can block the
+Clipboard API. Extraction, cache, highlight, ZIP, and download paths stay bounded and cleaned up. The
+durable list of these contracts, and the rule that review fixes must update gates, is
+[`QUALITY.md`](./QUALITY.md). CI enforces the load-bearing patterns with `npm run security:invariants`.
+
 ### Gradient pipeline
 
 ```
@@ -77,7 +87,7 @@ extractInPage.js (background-image layers)  →  gradient candidates
 curateGradients.js (+ paintGradient.js)  →  distinct multi-stop CSS gradients
         │
         ▼
-Color tab (Gradients section)  →  tiles · edit · copy CSS · optional live page preview
+Color tab (Gradients section)  →  tiles (previewGradientCss) · edit · copy CSS · optional live page preview
 ```
 
 ---
@@ -89,6 +99,7 @@ Color tab (Gradients section)  →  tiles · edit · copy CSS · optional live p
 | `src/content/extractInPage.js` | Full-page virtual section scan, area measurement, color + font + gradient sampling |
 | `src/content/extractAssets.js` | Page image/icon candidate collection (URLs, inline SVG, geometry) |
 | `src/content/highlightFont.js` | On-page highlighting of text matching a selected font family (CSS Highlight API all-matches + mutation refresh, span-wrap fallback) |
+| `src/content/inspectFontText.js` | Fonts-tab hover inspector: highlight the text under the pointer and show family, size, weight, line height, letter spacing, and color |
 | `src/content/previewColor.js` | On-demand live page paint for swatch/gradient edits while preview is armed |
 | `src/content/imageLightbox.js` | Full-page lightbox for previewing a selected image/icon |
 | `src/popup/paletteLayout.js` | Shared bento geometry used by the popup render and Figma SVG export (incl. gradient rows) |
@@ -98,6 +109,7 @@ Color tab (Gradients section)  →  tiles · edit · copy CSS · optional live p
 | `src/popup/downloadAsset.js` | Single-asset and multi-select ZIP download via the service worker |
 | `src/popup/exportPaletteSvg.js` | Palette SVG clipboard export for Figma editable layers |
 | `src/popup/exportPaletteCss.js` | Palette CSS variables preview + clipboard export |
+| `src/popup/clipboardText.js` | Shared text clipboard helper with Permissions Policy / focus fallback |
 | `src/popup/gradientPicker.js` | In-panel gradient stop/color editor |
 | `src/popup/colorPickerFrame.html` / `colorPickerFrame.js` | Framed host for the floating color picker inside the panel |
 | `src/core/sourceClassification.js` | Source categories, weights, product demo detection, utility classification, scoring (test helper `classifySourceFromSignals`; live classifier lives in `extractInPage.js`) |
@@ -577,6 +589,7 @@ Each family card shows:
 - Usage role chips when detected (H1–H6 ranges, Body, Button, Link)
 - Copy icon — writes the family name to the clipboard
 - Card select — click the card (same hover/select chrome as Images/Icons) to inject `highlightFont.js` and highlight **all current matching text** on the page (not viewport-only); scroll/resize and (Highlight API path) DOM mutations refresh for lazy-loaded or virtualized text; ignores visually-hidden text; click again or close the panel to clear
+- Hover inspect — while Fonts results are visible, `inspectFontText.js` hit-tests the text under the pointer (the panel backdrop swallows event targets, so lookup uses coordinates and `elementsFromPoint`), paints the same pink highlight, and shows a local tooltip. The session is rAF-throttled, abortable, and cleared when leaving Fonts, reloading, or closing the panel.
 
 Figma SVG / CSS export includes **colors (and gradients) only**; typography is clipboard-only per family.
 
@@ -613,6 +626,7 @@ Per-site scores (0–10) computed against known brand reference colors:
 
 ```bash
 npm test                 # All tests including benchmark
+npm run security:invariants  # Review-hardened production contracts
 npm run test:benchmark   # Benchmark only
 npm run benchmark:lock   # Regenerate lockfile (intentional changes only)
 ```
@@ -682,16 +696,18 @@ asset candidates
 | `src/popup/gradientPicker.js` | Gradient stop editor used from the Colors tab |
 | `src/popup/exportPaletteSvg.js` | Palette SVG clipboard export for Figma (color tab) |
 | `src/popup/exportPaletteCss.js` | Palette CSS variables preview + clipboard export |
+| `src/popup/clipboardText.js` | Shared text clipboard helper used by CSS, SVG, hex, font, and icon copy |
 | `src/popup/exportPaletteImage.js` | Shared export helpers (page meta, gradient paint defs) used by SVG/CSS paths |
 | `src/popup/paletteLayout.js` | Shared bento layout for popup render and Figma SVG export |
 | `src/popup/assetsView.js` / `downloadAsset.js` | Asset grid UI and download / ZIP |
 | `src/background/service-worker.js` | In-memory generation cache + validated message router + `chrome.downloads` |
 | `src/background/messageHandler.js` | Shared message validation / dispatch (unit-tested) |
 | `src/content/highlightFont.js` | Injected on demand to highlight visible text matching a selected font family |
+| `src/content/inspectFontText.js` | Injected while Fonts results are visible to inspect hovered page text |
 | `src/content/previewColor.js` | Injected on demand to preview swatch/gradient edits on the live page |
 | `src/content/imageLightbox.js` | Injected on demand for full-page asset preview |
 
-The popup injects `extractInPage.js` (and `extractAssets.js` for asset tabs) via `chrome.scripting.executeScript`, then runs curation in the extension context using shared core modules. On first open of a page, color extraction starts automatically unless the user has Reset for that page. The Font families tab additionally injects `highlightFont.js`; Colors preview injects `previewColor.js` when armed; Images/Icons use `imageLightbox.js` for preview and the service worker for downloads. The per-page preview preference is stored in `chrome.storage.local` (not the generation cache).
+The popup injects `extractInPage.js` (and `extractAssets.js` for asset tabs) via `chrome.scripting.executeScript`, then runs curation in the extension context using shared core modules. On first open of a page, color extraction starts automatically unless the user has Reset for that page. The Font families tab additionally injects `highlightFont.js`, and while its results are visible it injects `inspectFontText.js` for hover type details; Colors preview injects `previewColor.js` when armed; Images/Icons use `imageLightbox.js` for preview and the service worker for downloads. The per-page preview preference is stored in `chrome.storage.local` (not the generation cache).
 
 ---
 

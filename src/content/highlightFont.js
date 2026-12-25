@@ -176,7 +176,7 @@
   }
 
   function isPrismElement(el) {
-    return Boolean(el?.closest("#prism-panel-host"));
+    return Boolean(el?.closest("[data-prism-panel-host]"));
   }
 
   const NON_TEXT_PARENT_TAGS = new Set([
@@ -256,10 +256,15 @@
     return false;
   }
 
-  function collectMatchingTextNodes(targetKey) {
+  const SCAN_BUDGET_MS = 24;
+  const REFRESH_DEBOUNCE_MS = 220;
+
+  function collectMatchingTextNodes(targetKey, budgetMs = SCAN_BUDGET_MS) {
     const nodes = [];
+    const deadline = Number.isFinite(budgetMs) ? performance.now() + budgetMs : Infinity;
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode(textNode) {
+        if (performance.now() >= deadline) return NodeFilter.FILTER_REJECT;
         if (!isTextNodeRenderable(textNode)) return NodeFilter.FILTER_REJECT;
         const parent = textNode.parentElement;
         if (!fontMatchesTarget(getComputedStyle(parent).fontFamily, targetKey)) {
@@ -270,6 +275,7 @@
     });
 
     while (walker.nextNode() && nodes.length < MAX_HIGHLIGHTS) {
+      if (performance.now() >= deadline) break;
       nodes.push(walker.currentNode);
     }
 
@@ -286,6 +292,14 @@
     if (state?.mutationObserver) {
       state.mutationObserver.disconnect();
       state.mutationObserver = null;
+    }
+    if (state?.onVisibility) {
+      document.removeEventListener("visibilitychange", state.onVisibility);
+      state.onVisibility = null;
+    }
+    if (state?.refreshTimer) {
+      clearTimeout(state.refreshTimer);
+      state.refreshTimer = null;
     }
   }
 
@@ -380,25 +394,25 @@
 
   function refreshAndHighlight(state) {
     if (!state) return;
-    mergeCandidates(state, collectMatchingTextNodes(state.targetKey));
+    mergeCandidates(state, collectMatchingTextNodes(state.targetKey, SCAN_BUDGET_MS));
     highlightAllMatches(state);
   }
 
   function scheduleRefresh(state) {
-    if (!state || state.refreshScheduled) return;
-    state.refreshScheduled = true;
-    requestAnimationFrame(() => {
-      state.refreshScheduled = false;
-      if (window[STATE_KEY] !== state) return;
+    if (!state || document.hidden) return;
+    if (state.refreshTimer) return;
+    state.refreshTimer = setTimeout(() => {
+      state.refreshTimer = null;
+      if (window[STATE_KEY] !== state || document.hidden) return;
       refreshAndHighlight(state);
-    });
+    }, REFRESH_DEBOUNCE_MS);
   }
 
   function startHighlightSession(family, targetKey) {
     teardownSession();
     ensureHighlightStyle();
 
-    const candidates = collectMatchingTextNodes(targetKey);
+    const candidates = collectMatchingTextNodes(targetKey, 120);
     const useHighlightApi = supportsHighlightApi();
     const candidateSet = new Set(candidates);
 
@@ -414,7 +428,9 @@
       highlight: useHighlightApi ? new Highlight() : null,
       onScroll: null,
       mutationObserver: null,
-      refreshScheduled: false
+      refreshScheduled: false,
+      refreshTimer: null,
+      onVisibility: null
     };
 
     if (useHighlightApi) {
@@ -440,6 +456,18 @@
         characterData: true
       });
     }
+
+    state.onVisibility = () => {
+      if (document.hidden) {
+        if (state.refreshTimer) {
+          clearTimeout(state.refreshTimer);
+          state.refreshTimer = null;
+        }
+        return;
+      }
+      scheduleRefresh(state);
+    };
+    document.addEventListener("visibilitychange", state.onVisibility);
 
     // If nothing is on screen yet, nudge to the first match (already highlighted).
     if (candidates.length) {
