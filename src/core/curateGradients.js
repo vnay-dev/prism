@@ -116,14 +116,38 @@ function uniqueOpaqueColors(stops) {
   return colors;
 }
 
+/** Minimum blend width (fraction of the line) between two different colors. */
+const MIN_BLEND = 0.15;
+
+/** True when two different colors meet over a very short distance (reads as a hard split). */
 function hasHardAdjacentCuts(stops) {
   const opaque = (stops || []).filter((s) => s?.color && !isTransparentCssColor(s.color));
   for (let i = 1; i < opaque.length; i += 1) {
-    const a = opaque[i - 1].offset;
-    const b = opaque[i].offset;
-    if (a != null && b != null && Math.abs(a - b) < 0.02) return true;
+    const prev = opaque[i - 1];
+    const next = opaque[i];
+    if (String(prev.color).trim().toLowerCase() === String(next.color).trim().toLowerCase()) {
+      continue;
+    }
+    const a = prev.offset;
+    const b = next.offset;
+    if (a != null && b != null && Math.abs(b - a) < MIN_BLEND) return true;
   }
   return false;
+}
+
+/** Rebuild the gradient with explicit, monotonic percentage stops. */
+function buildNormalizedStops(parsed) {
+  const prefix = parsed.repeating ? "repeating-" : "";
+  let last = 0;
+  const stops = parsed.stops.map((stop) => {
+    const offset = Math.max(last, Math.min(1, Number(stop.offset) || 0));
+    last = offset;
+    return `${stop.color} ${Math.round(offset * 1000) / 10}%`;
+  });
+  const list = stops.join(", ");
+  if (parsed.type === "radial") return `${prefix}radial-gradient(${list})`;
+  if (parsed.type === "conic") return `${prefix}conic-gradient(from ${parsed.angle}deg, ${list})`;
+  return `${prefix}linear-gradient(${parsed.angle}deg, ${list})`;
 }
 
 function buildEvenStops(colors, type, repeating, angle) {
@@ -154,7 +178,7 @@ export function previewGradientCss(css) {
     if (hasHardAdjacentCuts(parsed.stops)) {
       return buildEvenStops(opaque, parsed.type, repeating, parsed.angle);
     }
-    return source;
+    return buildNormalizedStops(parsed);
   }
 
   if (opaque.length === 1 && hasTransparent) {

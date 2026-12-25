@@ -5,6 +5,7 @@
 
   function closePageChrome() {
     window.__prismClearFontHighlight?.();
+    window.__prismClearFontInspect?.();
     window.__prismClearColorPreview?.();
     window.__prismClearAssetHighlight?.();
     window.__prismCloseImageLightbox?.();
@@ -192,8 +193,19 @@
       /* ports may already be closed */
     }
     host.remove();
+    window.__prismClearFontInspect?.();
+    if (window.__prismPanelBounds === panelBounds) window.__prismPanelBounds = null;
     if (window[TEARDOWN_KEY] === teardownPanel) window[TEARDOWN_KEY] = null;
   }
+
+  /** Viewport rects of the panel + picker shells (page hover tools ignore these). */
+  function panelBounds() {
+    return [shell, pickerShell, stopPickerShell]
+      .filter((el) => el && !el.hidden)
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0);
+  }
+  window.__prismPanelBounds = panelBounds;
 
   const hostObserver = new MutationObserver(() => {
     if (!host.isConnected) teardownPanel();

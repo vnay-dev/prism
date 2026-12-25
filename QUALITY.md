@@ -119,3 +119,10 @@ release-blocking classes always do.
   manual smoke list in `README.md`.
 - Static invariant checks lock load-bearing patterns. They do not replace
   behavioral tests or a real review of new code paths.
+
+## Preview, copy, and hover-tool contracts
+
+- Gradient tile previews are rebuilt from parsed stops with percentage offsets (absolute `px` stops are rescaled; near-hard cuts between different colors are blended). Never paint the raw computed CSS on a small tile — it reads as a hard split until the picker re-serializes it.
+- Data-URL SVG decoding is lenient (stray `%`, raw `<svg>` payloads); copy/export slices from the first `<svg` so comments/doctype never cause "Copy failed".
+- Page byte fetches try credentials `include` first and retry once with `omit` (wildcard CORS rejects credentialed requests). Clipboard writes go through `copyTextToClipboard` (execCommand fallback).
+- Page hover tools (font inspector) hit-test with `elementsFromPoint` + coordinates (the panel backdrop swallows event targets), are rAF-throttled, abortable, use closed Shadow DOM under their own host attribute (never `data-prism-panel-host`), and are cleared from panel teardown.

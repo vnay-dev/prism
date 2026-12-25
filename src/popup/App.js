@@ -14,6 +14,7 @@ import {
 import { shadeColor, hexToRgb, rgbToHsl, rgbToHex, isPureBlackOrWhite } from "../core/colorLab.js";
 import { openColorPicker, closeColorPicker } from "./colorPicker.js";
 import { openGradientPicker, closeGradientPicker } from "./gradientPicker.js";
+import { copyTextToClipboard } from "./clipboardText.js";
 import { formatExportTitle, readPageMetaFromTab } from "./exportPaletteImage.js";
 import { copyPaletteSvg } from "./exportPaletteSvg.js";
 import { buildPaletteCss, copyPaletteCss } from "./exportPaletteCss.js";
@@ -292,6 +293,9 @@ let currentFonts = [];
 let currentImages = [];
 let currentIcons = [];
 let highlightedFontFamily = null;
+/** Whether the page-side hover type inspector should be running (Fonts results visible). */
+let fontInspectWanted = false;
+let fontInspectChain = Promise.resolve();
 let selectedAssetIds = new Set();
 let exportPageMeta = { title: "", siteName: "", hostname: "", url: "", iconDataUrl: "" };
 let copyFeedbackTimer = null;
@@ -657,6 +661,14 @@ if (isEmbedded) {
     lastReportedHeight = 0;
     reportHeight();
   });
+  // The host resizes this iframe after we report. If a measurement ran while the
+  // frame was still short (placeholder height), the app stays viewport-capped and
+  // the results list collapses to a sliver. Re-measure whenever the frame resizes.
+  let frameResizeRaf = 0;
+  window.addEventListener("resize", () => {
+    cancelAnimationFrame(frameResizeRaf);
+    frameResizeRaf = requestAnimationFrame(() => reportHeight());
+  });
   window.addEventListener("message", (event) => {
     void acceptEmbeddedPanelBind(event);
   });
@@ -995,6 +1007,7 @@ function hasResultsForMode(mode) {
 }
 
 function hideAllResultPanels() {
+  setFontInspectWanted(false);
   colorResultsEl.hidden = true;
   fontResultsEl.hidden = true;
   if (imageResultsEl) imageResultsEl.hidden = true;
@@ -1105,6 +1118,7 @@ function setResultsState() {
   fontResultsEl.hidden = activeMode !== "fonts";
   if (imageResultsEl) imageResultsEl.hidden = activeMode !== "images";
   if (iconResultsEl) iconResultsEl.hidden = activeMode !== "icons";
+  setFontInspectWanted(activeMode === "fonts");
   resultsFooterEl.classList.add("is-visible");
   if (tabBarEl) tabBarEl.hidden = false;
   clearError();
@@ -2669,6 +2683,35 @@ async function openImageLightboxOnPage(url) {
   return Boolean(injection?.result?.ok);
 }
 
+/** Start/stop the hover type inspector on the page. Calls are serialized so order is preserved. */
+function setFontInspectWanted(wanted) {
+  if (wanted === fontInspectWanted) return;
+  fontInspectWanted = wanted;
+  fontInspectChain = fontInspectChain.then(async () => {
+    try {
+      const tab = await getTargetTab();
+      if (!tab?.id || isUnsupportedPageUrl(tab.url || "")) return;
+      if (wanted) {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ["src/content/inspectFontText.js"]
+        });
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => window.__prismStartFontInspect?.()
+        });
+      } else {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => window.__prismClearFontInspect?.()
+        });
+      }
+    } catch {
+      /* tab may be gone or restricted */
+    }
+  });
+}
+
 async function clearFontHighlightOnPage() {
   try {
     await runHighlightScript(() => window.__prismClearFontHighlight());
@@ -2901,8 +2944,8 @@ async function handleIconCopySvg(asset, card) {
       flashAssetCopyFeedback(card, false);
       return;
     }
-    await navigator.clipboard.writeText(markup);
-    flashAssetCopyFeedback(card, true);
+    const copied = await copyTextToClipboard(markup);
+    flashAssetCopyFeedback(card, copied);
   } catch {
     flashAssetCopyFeedback(card, false);
   }

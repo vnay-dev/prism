@@ -141,9 +141,19 @@ export function collectInvariantFailures(root = defaultRoot) {
     failures,
     files.download[0],
     files.download[1],
-    /credentials:\s*item\.url\.startsWith\("blob:"\)\s*\?\s*"omit"\s*:\s*"include"/,
-    "http(s) ZIP fetches must keep credentials include"
+    /attempt\(isBlob\s*\?\s*"omit"\s*:\s*"include"\)[\s\S]{0,400}attempt\("omit"\)/,
+    "http(s) page fetches must try credentials include first, then retry once with omit"
   );
+  requireMatch(failures, files.download[0], files.download[1], /extractSvgRoot/, "SVG copy must tolerate leading comments/doctype");
+  requireMatch(failures, "src/popup/App.js", files.app[1], /copyTextToClipboard\(markup\)/, "SVG copy must use the clipboard fallback helper");
+  requireMatch(failures, "src/core/inlineSvg.js", read(root, "src/core/inlineSvg.js"), /export function decodeDataUrlPayload/, "data-URL SVG decode must be lenient about stray %");
+
+  const inspect = read(root, "src/content/inspectFontText.js");
+  requireMatch(failures, "src/content/inspectFontText.js", inspect, /AbortController/, "font hover inspector listeners must be abortable");
+  requireMatch(failures, "src/content/inspectFontText.js", inspect, /requestAnimationFrame/, "font hover inspector must throttle to one lookup per frame");
+  requireMatch(failures, "src/content/inspectFontText.js", inspect, /attachShadow\(\s*\{\s*mode:\s*"closed"\s*\}\)/, "font hover inspector UI must use closed Shadow DOM");
+  forbidMatch(failures, "src/content/inspectFontText.js", stripComments(inspect), /setAttribute\(\s*"data-prism-panel-host"/, "font hover inspector must not impersonate the panel host");
+  requireMatch(failures, files.toggle[0], files.toggle[1], /__prismClearFontInspect/, "panel teardown must clear the font hover inspector");
 
   requireMatch(failures, files.errors[0], files.errors[1], /restrictedUrls\.js/, "popup restricted-URL checks must use the shared module");
 

@@ -10,7 +10,7 @@ import {
   MAX_ASSET_BYTES,
   MAX_ZIP_TOTAL_BYTES
 } from "../core/downloadLimits.js";
-import { dataUrlToSvgMarkup, ensureSvgXmlns } from "../core/inlineSvg.js";
+import { dataUrlToSvgMarkup, ensureSvgXmlns, extractSvgRoot } from "../core/inlineSvg.js";
 import { sanitizeSvgMarkup } from "../core/svgSanitize.js";
 import { isLikelySvgUrl } from "../core/assetUtils.js";
 import { buildZipStore } from "../core/zipStore.js";
@@ -205,12 +205,23 @@ export async function fetchAssetBytes(assets, tabId) {
           const controller = typeof AbortController === "function" ? new AbortController() : null;
           const timer = setTimeout(() => controller?.abort(), caps.timeoutMs);
           try {
-            const res = await fetch(item.url, {
-              credentials: item.url.startsWith("blob:") ? "omit" : "include",
-              cache: "force-cache",
-              mode: item.url.startsWith("blob:") ? "same-origin" : "cors",
-              signal: controller?.signal
-            });
+            const isBlob = item.url.startsWith("blob:");
+            const attempt = (credentials) =>
+              fetch(item.url, {
+                credentials,
+                cache: "force-cache",
+                mode: isBlob ? "same-origin" : "cors",
+                signal: controller?.signal
+              });
+            let res;
+            try {
+              res = await attempt(isBlob ? "omit" : "include");
+            } catch (error) {
+              if (isBlob) throw error;
+              // `Access-Control-Allow-Origin: *` rejects credentialed requests;
+              // public static assets (most icons) load fine without cookies.
+              res = await attempt("omit");
+            }
             if (!res.ok) throw new Error("bad-status");
             const declared = Number(res.headers?.get?.("content-length"));
             if (Number.isFinite(declared) && declared > caps.maxAssetBytes) {
@@ -369,8 +380,13 @@ export function assetSupportsSvgCopy(asset) {
 export async function resolveSvgMarkup(asset, tabId) {
   if (!assetSupportsSvgCopy(asset)) return null;
 
-  const fromData = dataUrlToSvgMarkup(asset.url);
-  if (fromData) return ensureSvgXmlns(sanitizeSvgMarkup(fromData)) || null;
+  const toMarkup = (raw) => {
+    const root = extractSvgRoot(sanitizeSvgMarkup(raw));
+    return root ? ensureSvgXmlns(root) : null;
+  };
+
+  const fromData = toMarkup(dataUrlToSvgMarkup(asset.url));
+  if (fromData) return fromData;
 
   const bytesById = await fetchAssetBytes([asset], tabId);
   const bytes = bytesById.get(asset.id);
@@ -378,10 +394,9 @@ export async function resolveSvgMarkup(asset, tabId) {
 
   let text = "";
   try {
-    text = new TextDecoder("utf-8", { fatal: false }).decode(bytes).trim();
+    text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   } catch {
     return null;
   }
-  if (!/^<\?xml[\s\S]*?<svg\b/i.test(text) && !/^<svg\b/i.test(text)) return null;
-  return ensureSvgXmlns(sanitizeSvgMarkup(text)) || null;
+  return toMarkup(text);
 }
