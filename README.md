@@ -4,7 +4,7 @@ Extract website color palettes, find fonts, copy CSS or paste to Figma, and down
 
 Chrome extension that extracts a curated **8-color design palette**, **font families**, **images**, and **icons** from any live web page. Colors are sampled from rendered DOM styles (backgrounds, text, borders, icons, gradients), clustered, scored, and assigned semantic roles. Typography is sampled from computed `font-family` and `font-weight` on visible text, then ranked and filtered so you get the families and weights that actually matter on the page.
 
-**Version:** 0.9.0 · [Release notes](./RELEASE_NOTES.md)
+**Version:** 0.10.0 · [Release notes](./RELEASE_NOTES.md)
 
 ## Features
 
@@ -31,6 +31,7 @@ Chrome extension that extracts a curated **8-color design palette**, **font fami
 - Filters emoji and generic system fallbacks where possible
 - Per-family copy button (family name to clipboard)
 - Highlight a family on the live page — select a font card to mark every visible run of text that uses it (more reveal as you scroll)
+- Hover any text on the page while the Fonts tab is open to see its family, size, weight, line height, letter spacing, and color
 
 ### Images & icons
 - **Images** and **Icons** tabs curate prominent page assets (including inline SVG icons)
@@ -55,7 +56,7 @@ Chrome extension that extracts a curated **8-color design palette**, **font fami
 2. Click the **Prism** extension icon — the panel opens immediately and extraction starts automatically on supported pages, with a short loader while colors, fonts, images, and icons are scanned together. Only the tabs with actual results appear once it finishes, even on long or content-heavy pages.
 3. Choose a tab:
    - **Color palette** — review usage-labeled swatches and gradients (with the site brand above), switch **Organized** / **Stack** / **CSS**, optionally **Shuffle** or edit swatches and gradients, toggle **Preview on page**, then **Copy color palette to Figma** (or **Copy CSS**) and paste into Figma or code.
-   - **Font families** — each card previews the family in its own typeface and shows usage roles when known; use the copy icon to copy the name, or select a card to highlight that font’s text on the page.
+   - **Font families** — each card previews the family in its own typeface and shows usage roles when known; use the copy icon to copy the name, select a card to highlight that font’s text on the page, or hover any page text to inspect its type.
    - **Images** / **Icons** — preview assets in a lightbox; download one file or multi-select as a ZIP. On Icons, use the top-right copy control to paste SVG code.
 4. Use **Reset** if you want to return to manual Extract.
 
@@ -69,7 +70,7 @@ Build an upload-ready ZIP (runtime files only — no tests, scripts, or `node_mo
 npm run package:store
 ```
 
-Output: `dist/prism-0.9.0.zip`
+Output: `dist/prism-0.10.0.zip`
 
 **Privacy policy:** See [PRIVACY.md](./PRIVACY.md). Host it at a public URL (for example GitHub Pages on this repo) and paste that link into the Chrome Web Store listing.
 
