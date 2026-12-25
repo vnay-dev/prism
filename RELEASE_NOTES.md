@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.10.2 — Store listing name & summary
+
+**Date:** December 25, 2026
+
+### Changed
+
+- **Extension name** — now **Prism: Color Palette Extractor & Font Finder** in Chrome and on the Web Store.
+- **Store summary** — “Extract any website's color palette, paste to Figma, copy CSS, find fonts, and download images & SVG icons. Runs locally.”
+
+### Package
+
+```bash
+npm run package:store
+# → dist/prism-0.10.2.zip
+```
+
+---
+
 ## 0.10.1 — Copy works when a site blocks the Clipboard API
 
 **Date:** December 25, 2026
