@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ERROR_MESSAGES,
+  COPY_BANNER_TITLE,
   classifyExtractionError,
+  copyFailureMessage,
   isExtractionResultEmpty,
   isUnsupportedPageUrl,
   normalizeUserMessage
@@ -87,6 +89,13 @@ test("classifyExtractionError appends next step for unmapped raw errors", () => 
   const message = classifyExtractionError(new Error("Network glitch"), {});
   assert.ok(message.includes("Refresh the page"));
   assert.ok(message.includes("Network glitch"));
+});
+
+test("copyFailureMessage hides raw Clipboard permissions-policy errors", () => {
+  const raw =
+    "Failed to execute 'writeText' on 'Clipboard': The Clipboard API has been blocked because of a permissions policy applied to the current document.";
+  assert.equal(copyFailureMessage(new Error(raw)), ERROR_MESSAGES.COPY_FAILED);
+  assert.equal(COPY_BANNER_TITLE, "Couldn't copy");
 });
 
 test("isExtractionResultEmpty detects missing or empty samples", () => {

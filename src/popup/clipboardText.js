@@ -1,7 +1,12 @@
 /**
- * Copy text with a legacy fallback. `navigator.clipboard.writeText` rejects when the
- * panel iframe lost focus or transient user activation expired during async work
- * (fetching SVG bytes can take a moment); `execCommand("copy")` still works then.
+ * Copy text with a legacy fallback.
+ *
+ * The in-page panel is a cross-origin iframe. Host pages can disable
+ * `clipboard-write` through Permissions Policy, which makes
+ * `navigator.clipboard.writeText` reject with the crbug.com/414348233 error.
+ * `writeText` also rejects when the iframe lost focus or transient user
+ * activation expired during async work. Chrome still allows
+ * `execCommand("copy")` in those cases.
  */
 export async function copyTextToClipboard(text) {
   const value = String(text ?? "");

@@ -68,6 +68,11 @@ test("download payload estimates stay within configured caps", () => {
 test("panel teardown, shadow isolation, and asset stamp cleanup are wired", () => {
   const toggle = readFileSync(join(root, "src/content/togglePanel.js"), "utf8");
   assert.match(toggle, /attachShadow\(\{\s*mode:\s*"closed"\s*\}\)/);
+  assert.match(toggle, /setAttribute\(\s*"allow",\s*"clipboard-write \*"\s*\)/);
+  assert.ok(
+    toggle.indexOf('setAttribute("allow", "clipboard-write *")') < toggle.indexOf("iframe.src = panelUrl"),
+    "panel iframe must set allow before src"
+  );
   assert.match(toggle, /AbortController/);
   assert.match(toggle, /__prismTeardownPanel/);
   assert.match(toggle, /removeEventListener|abort\.abort/);

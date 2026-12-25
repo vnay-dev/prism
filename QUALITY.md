@@ -77,6 +77,9 @@ release-blocking classes always do.
 
 ### Service worker, cache, and downloads
 
+- Text clipboard writes from the in-page panel go through `copyTextToClipboard`.
+  Host-page Permissions Policy can block `navigator.clipboard.writeText` in the
+  cross-origin panel iframe; the helper falls back to `execCommand("copy")`.
 - Generation cache entries are schema-checked, LRU/byte capped, and cleared on
   tab close or navigation.
 - Runtime messages from this extension are authorized by sender role:
@@ -124,5 +127,5 @@ release-blocking classes always do.
 
 - Gradient tile previews are rebuilt from parsed stops with percentage offsets (absolute `px` stops are rescaled; near-hard cuts between different colors are blended). Never paint the raw computed CSS on a small tile — it reads as a hard split until the picker re-serializes it.
 - Data-URL SVG decoding is lenient (stray `%`, raw `<svg>` payloads); copy/export slices from the first `<svg` so comments/doctype never cause "Copy failed".
-- Page byte fetches try credentials `include` first and retry once with `omit` (wildcard CORS rejects credentialed requests). Clipboard writes go through `copyTextToClipboard` (execCommand fallback).
+- Page byte fetches try credentials `include` first and retry once with `omit` (wildcard CORS rejects credentialed requests). Clipboard writes go through `copyTextToClipboard` (execCommand fallback). Direct `navigator.clipboard.writeText` outside that helper is forbidden. The in-page panel iframes grant `clipboard-write` before navigation. Copy failures keep extracted results visible, use the “Couldn't copy” banner, and never surface raw Clipboard DOMException text.
 - Page hover tools (font inspector) hit-test with `elementsFromPoint` + coordinates (the panel backdrop swallows event targets), are rAF-throttled, abortable, use closed Shadow DOM under their own host attribute (never `data-prism-panel-host`), and are cleared from panel teardown.

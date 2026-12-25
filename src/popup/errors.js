@@ -22,7 +22,7 @@ export const ERROR_MESSAGES = {
   EXTRACTION_FAILED:
     "Something unexpected went wrong. Refresh the page and click Extract palette again.",
   COPY_FAILED:
-    "Allow clipboard access for this extension, then click Copy palette again."
+    "Couldn't copy to the clipboard. Click Copy again."
 };
 
 export const GUIDANCE_COPY = {
@@ -32,6 +32,23 @@ export const GUIDANCE_COPY = {
 };
 
 export const ERROR_BANNER_TITLE = "Couldn't extract palette";
+export const COPY_BANNER_TITLE = "Couldn't copy";
+
+export function isClipboardWriteError(error) {
+  const raw = normalizeUserMessage(error?.message ?? error).toLowerCase();
+  if (!raw) return false;
+  return (
+    raw.includes("clipboard") ||
+    raw.includes("permissions policy") ||
+    raw.includes("writetext") ||
+    raw === ERROR_MESSAGES.COPY_FAILED.toLowerCase()
+  );
+}
+
+export function copyFailureMessage(error) {
+  if (isClipboardWriteError(error)) return ERROR_MESSAGES.COPY_FAILED;
+  return normalizeUserMessage(error?.message ?? error) || ERROR_MESSAGES.COPY_FAILED;
+}
 
 export function normalizeUserMessage(value) {
   if (value == null) return "";

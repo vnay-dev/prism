@@ -38,9 +38,10 @@
 
   const iframe = document.createElement("iframe");
   iframe.className = "prism-panel-frame";
-  iframe.src = panelUrl;
   iframe.title = "Prism";
-  iframe.setAttribute("allow", "clipboard-write");
+  // Delegate before navigation. `*` keeps the grant if the WAR URL is dynamic.
+  iframe.setAttribute("allow", "clipboard-write *");
+  iframe.src = panelUrl;
 
   const pickerShell = document.createElement("div");
   pickerShell.className = "prism-color-picker-shell";
@@ -48,10 +49,10 @@
 
   const pickerFrame = document.createElement("iframe");
   pickerFrame.className = "prism-color-picker-frame";
-  pickerFrame.src = pickerUrl;
   pickerFrame.title = "Prism color picker";
   pickerFrame.scrolling = "no";
-  pickerFrame.setAttribute("allow", "clipboard-write");
+  pickerFrame.setAttribute("allow", "clipboard-write *");
+  pickerFrame.src = pickerUrl;
 
   const stopPickerShell = document.createElement("div");
   stopPickerShell.className = "prism-color-picker-shell prism-stop-color-picker-shell";
@@ -59,10 +60,10 @@
 
   const stopPickerFrame = document.createElement("iframe");
   stopPickerFrame.className = "prism-color-picker-frame";
-  stopPickerFrame.src = pickerUrl;
   stopPickerFrame.title = "Prism stop color picker";
   stopPickerFrame.scrolling = "no";
-  stopPickerFrame.setAttribute("allow", "clipboard-write");
+  stopPickerFrame.setAttribute("allow", "clipboard-write *");
+  stopPickerFrame.src = pickerUrl;
 
   pickerShell.appendChild(pickerFrame);
   stopPickerShell.appendChild(stopPickerFrame);

@@ -2,7 +2,7 @@
  * Fail CI when review-hardened production invariants regress.
  * Policy source: QUALITY.md
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -146,6 +146,46 @@ export function collectInvariantFailures(root = defaultRoot) {
   );
   requireMatch(failures, files.download[0], files.download[1], /extractSvgRoot/, "SVG copy must tolerate leading comments/doctype");
   requireMatch(failures, "src/popup/App.js", files.app[1], /copyTextToClipboard\(markup\)/, "SVG copy must use the clipboard fallback helper");
+  requireMatch(failures, "src/popup/App.js", files.app[1], /showCopyError/, "copy failures must keep extracted results visible");
+  requireMatch(
+    failures,
+    files.toggle[0],
+    files.toggle[1],
+    /setAttribute\(\s*"allow",\s*"clipboard-write \*"\s*\)/,
+    "panel iframes must delegate clipboard-write before navigation"
+  );
+  const clipboardHelper = read(root, "src/popup/clipboardText.js");
+  requireMatch(
+    failures,
+    "src/popup/clipboardText.js",
+    clipboardHelper,
+    /execCommand\?\.\("copy"\)/,
+    "clipboard helper must keep the execCommand fallback"
+  );
+  requireMatch(
+    failures,
+    "src/popup/exportPaletteCss.js",
+    read(root, "src/popup/exportPaletteCss.js"),
+    /copyTextToClipboard\(css\)/,
+    "Copy CSS must use the clipboard fallback helper"
+  );
+  requireMatch(
+    failures,
+    "src/popup/exportPaletteSvg.js",
+    read(root, "src/popup/exportPaletteSvg.js"),
+    /copyTextToClipboard\(svg\)/,
+    "palette SVG copy must use the clipboard fallback helper"
+  );
+  for (const name of readdirSync(join(root, "src/popup"))) {
+    if (!name.endsWith(".js") || name === "clipboardText.js") continue;
+    forbidMatch(
+      failures,
+      `src/popup/${name}`,
+      stripComments(read(root, `src/popup/${name}`)),
+      /navigator\.clipboard\.writeText/,
+      "text clipboard writes must go through copyTextToClipboard"
+    );
+  }
   requireMatch(failures, "src/core/inlineSvg.js", read(root, "src/core/inlineSvg.js"), /export function decodeDataUrlPayload/, "data-URL SVG decode must be lenient about stray %");
 
   const inspect = read(root, "src/content/inspectFontText.js");

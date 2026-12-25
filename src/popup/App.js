@@ -56,8 +56,10 @@ import { getTargetTab } from "./tabs.js";
 import {
   ERROR_MESSAGES,
   ERROR_BANNER_TITLE,
+  COPY_BANNER_TITLE,
   GUIDANCE_COPY,
   classifyExtractionError,
+  copyFailureMessage,
   isExtractionResultEmpty,
   isFontExtractionEmpty,
   isAssetExtractionEmpty,
@@ -1094,6 +1096,14 @@ function showError(error, context = {}) {
   showBanner(message, { guidance: false });
 }
 
+function showCopyError(error) {
+  showBanner(copyFailureMessage(error), {
+    guidance: false,
+    title: COPY_BANNER_TITLE,
+    keepResults: true
+  });
+}
+
 function setIntroState() {
   dismissSwatchColorPicker({ immediate: true });
   closeCssPreview({ report: false });
@@ -2095,8 +2105,9 @@ function createSwatchTooltip({ labelText = "", hexLabel = "", cssLabel = "", cop
     const tile = tooltip.closest(".swatch");
     const value = copyBtn.dataset.copyValue || copyValue || "";
     try {
-      await navigator.clipboard.writeText(value);
-      if (tile) flashTileCopyFeedback(tile, true);
+      const copied = await copyTextToClipboard(value);
+      if (tile) flashTileCopyFeedback(tile, copied);
+      if (!copied) return;
       track(ANALYTICS_EVENTS.COLOR_COPIED, {
         mode: "colors",
         color_format: value.trim().startsWith("linear-") || value.includes("gradient(")
@@ -2115,8 +2126,9 @@ async function copySwatchHex(swatch, tile) {
   const hex = String(swatch?.hex || tile?.dataset?.hex || "").toUpperCase();
   if (!hex) return;
   try {
-    await navigator.clipboard.writeText(hex);
-    flashTileCopyFeedback(tile, true);
+    const copied = await copyTextToClipboard(hex);
+    flashTileCopyFeedback(tile, copied);
+    if (!copied) return;
     track(ANALYTICS_EVENTS.COLOR_COPIED, { mode: "colors", color_format: "hex" });
   } catch {
     flashTileCopyFeedback(tile, false);
@@ -2127,8 +2139,9 @@ async function copyGradientCss(gradient, tile) {
   const css = gradient?.css;
   if (!css) return;
   try {
-    await navigator.clipboard.writeText(css);
-    flashTileCopyFeedback(tile, true);
+    const copied = await copyTextToClipboard(css);
+    flashTileCopyFeedback(tile, copied);
+    if (!copied) return;
     track(ANALYTICS_EVENTS.COLOR_COPIED, { mode: "colors", color_format: "css" });
   } catch {
     flashTileCopyFeedback(tile, false);
@@ -2811,11 +2824,11 @@ async function selectFontHighlight(family, selected) {
 
 async function copyFontFamily(family, button) {
   try {
-    await navigator.clipboard.writeText(family);
-    flashFontCopyFeedback(button, true);
+    const copied = await copyTextToClipboard(family);
+    flashFontCopyFeedback(button, copied);
+    if (!copied) showCopyError(ERROR_MESSAGES.COPY_FAILED);
   } catch (error) {
-    const message = normalizeUserMessage(error?.message) || ERROR_MESSAGES.COPY_FAILED;
-    showBanner(message, { guidance: false });
+    showCopyError(error);
     flashFontCopyFeedback(button, false);
   }
 }
@@ -3747,8 +3760,7 @@ copyBtn.addEventListener("click", async () => {
       });
     }
   } catch (error) {
-    const message = normalizeUserMessage(error?.message) || ERROR_MESSAGES.COPY_FAILED;
-    showBanner(message, { guidance: false });
+    showCopyError(error);
     flashCopyFeedback(false);
   }
 });

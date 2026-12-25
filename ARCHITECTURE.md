@@ -72,10 +72,11 @@ elements can't make the scan run long.
 
 The in-page panel is an extension iframe hosted by a content script, not a trusted child of the website.
 Control traffic uses a content-script `MessageChannel` plus a service-worker bind token. The panel host is
-owned through `data-prism-panel-host` and closed Shadow DOM. Extraction, cache, highlight, ZIP, and download
-paths stay bounded and cleaned up. The durable list of these contracts, and the rule that review fixes must
-update gates, is [`QUALITY.md`](./QUALITY.md). CI enforces the load-bearing patterns with
-`npm run security:invariants`.
+owned through `data-prism-panel-host` and closed Shadow DOM. The iframe delegates `clipboard-write`; text
+copy still goes through `copyTextToClipboard` because a host page Permissions Policy can block the
+Clipboard API. Extraction, cache, highlight, ZIP, and download paths stay bounded and cleaned up. The
+durable list of these contracts, and the rule that review fixes must update gates, is
+[`QUALITY.md`](./QUALITY.md). CI enforces the load-bearing patterns with `npm run security:invariants`.
 
 ### Gradient pipeline
 
@@ -108,6 +109,7 @@ Color tab (Gradients section)  →  tiles (previewGradientCss) · edit · copy C
 | `src/popup/downloadAsset.js` | Single-asset and multi-select ZIP download via the service worker |
 | `src/popup/exportPaletteSvg.js` | Palette SVG clipboard export for Figma editable layers |
 | `src/popup/exportPaletteCss.js` | Palette CSS variables preview + clipboard export |
+| `src/popup/clipboardText.js` | Shared text clipboard helper with Permissions Policy / focus fallback |
 | `src/popup/gradientPicker.js` | In-panel gradient stop/color editor |
 | `src/popup/colorPickerFrame.html` / `colorPickerFrame.js` | Framed host for the floating color picker inside the panel |
 | `src/core/sourceClassification.js` | Source categories, weights, product demo detection, utility classification, scoring (test helper `classifySourceFromSignals`; live classifier lives in `extractInPage.js`) |
@@ -694,6 +696,7 @@ asset candidates
 | `src/popup/gradientPicker.js` | Gradient stop editor used from the Colors tab |
 | `src/popup/exportPaletteSvg.js` | Palette SVG clipboard export for Figma (color tab) |
 | `src/popup/exportPaletteCss.js` | Palette CSS variables preview + clipboard export |
+| `src/popup/clipboardText.js` | Shared text clipboard helper used by CSS, SVG, hex, font, and icon copy |
 | `src/popup/exportPaletteImage.js` | Shared export helpers (page meta, gradient paint defs) used by SVG/CSS paths |
 | `src/popup/paletteLayout.js` | Shared bento layout for popup render and Figma SVG export |
 | `src/popup/assetsView.js` / `downloadAsset.js` | Asset grid UI and download / ZIP |
