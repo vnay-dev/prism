@@ -84,14 +84,44 @@ export function dataUrlToSvgMarkup(url) {
     const meta = url.slice(5, comma);
     const payload = url.slice(comma + 1);
     if (/;base64/i.test(meta)) {
-      const binary = atob(payload);
+      const binary = atob(payload.replace(/\s+/g, ""));
       const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
       return new TextDecoder().decode(bytes);
     }
-    return decodeURIComponent(payload);
+    return decodeDataUrlPayload(payload);
   } catch {
     return null;
   }
+}
+
+/**
+ * Browsers decode data URLs leniently: a stray `%` ("width=100%") or a raw
+ * unencoded `<svg …>` still renders. `decodeURIComponent` throws on those, so
+ * decode only well-formed `%XX` runs and leave everything else untouched.
+ */
+export function decodeDataUrlPayload(payload) {
+  const text = String(payload || "");
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        // Not valid UTF-8 — decode as single-byte characters.
+        return run.replace(/%([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      }
+    });
+  }
+}
+
+/** Slice from the first `<svg` so leading comments / doctype / junk never block a copy. */
+export function extractSvgRoot(text) {
+  const source = String(text || "");
+  const start = source.search(/<svg\b/i);
+  if (start < 0) return "";
+  const end = source.toLowerCase().lastIndexOf("</svg>");
+  return end >= start ? source.slice(start, end + 6) : source.slice(start);
 }
 
 /**

@@ -1,0 +1,24 @@
+---
+description: After fixing review findings, update quality invariants and gates so the same defect cannot return
+alwaysApply: true
+---
+
+# Review learning loop
+
+A code-review or PR-review fix is incomplete until the lesson is durable.
+
+## When a finding is accepted and fixed
+
+1. Patch the code and add or extend a regression test.
+2. If the finding is a class of defect, update `QUALITY.md`.
+3. Encode the invariant in `scripts/security/check-production-invariants.mjs` and/or a unit test.
+4. Update architecture, privacy, security-gate, or PR-review docs when the contract changed.
+5. Run `npm test` and `npm run security:invariants`.
+
+## Do not
+
+- Leave the lesson only in chat, `CURRENT_CHANGES.md`, or a one-off patch.
+- Close release-blocking review work without a gate that fails on regression.
+- Treat a passing unit test as a substitute for recording a new class of defect.
+
+One-off typos do not need a new invariant. Trust-boundary, cleanup, unbounded-work, sanitizer, sender, timeout, and DOM-ownership defects always do.

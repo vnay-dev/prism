@@ -27,6 +27,8 @@ import {
   loadImage,
   resolveGradientStops
 } from "./exportPaletteImage.js";
+import { copyTextToClipboard } from "./clipboardText.js";
+import { ERROR_MESSAGES } from "./errors.js";
 
 /**
  * Palette → SVG markup. Figma turns pasted SVG into native, editable layers
@@ -268,9 +270,13 @@ async function buildPaletteSvgForCopy(swatches, pageMeta, options = {}) {
  * Copy the palette as SVG text. Pasting on the Figma canvas creates native,
  * editable layers rather than a bitmap.
  *
- * Written with plain `writeText`, the same path other copy-to-Figma tools use.
+ * Copied as plain text so Figma can paste native layers. Uses the shared
+ * clipboard helper so host-page Permissions Policy cannot block the write.
  */
 export async function copyPaletteSvg(swatches, pageMeta, options = {}) {
   const svg = await buildPaletteSvgForCopy(swatches, pageMeta, options);
-  await navigator.clipboard.writeText(svg);
+  const copied = await copyTextToClipboard(svg);
+  if (!copied) {
+    throw new Error(ERROR_MESSAGES.COPY_FAILED);
+  }
 }

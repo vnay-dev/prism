@@ -1,0 +1,26 @@
+# Prism Gitleaks configuration.
+#
+# [extend] useDefault is load-bearing. Without it, Gitleaks replaces the
+# built-in ruleset with this file and a clean scan would be meaningless.
+# Never remove it, and never add disabledRules for default detectors.
+
+title = "Prism gitleaks config"
+
+[extend]
+useDefault = true
+
+# Historical commits used the RFC 4122 example UUID as a panel-session
+# fixture next to a `token` identifier. That trips generic-api-key even
+# though production tokens come from crypto.randomUUID() and are never
+# committed. Keep this allowlist exact: one rule, two test files, one value.
+[[allowlists]]
+description = "RFC 4122 example UUID used as a historical panel-session fixture"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(?:^|/)tests/panelMessages\.test\.js$''',
+  '''(?:^|/)tests/messageHandler\.test\.js$'''
+]
+regexes = [
+  '''^123e4567-e89b-42d3-a456-426614174000$'''
+]

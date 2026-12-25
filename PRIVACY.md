@@ -1,7 +1,7 @@
 # Privacy Policy — Prism
 
-**Last updated:** November 30, 2026  
-**Version:** 0.9.0
+**Last updated:** December 25, 2026  
+**Version:** 0.10.0
 
 Prism (“the extension”) is a Chrome extension that helps designers extract color palettes, font families, images, and icons from web pages. This policy describes what the extension accesses and how that information is handled.
 
@@ -23,8 +23,9 @@ When you use Prism on a website tab, the extension may access:
 - **Page metadata** used for export labels (document title, hostname, and optional `og:site_name` / `application-name` meta tags).
 - **Tab information** for the active tab you invoked the extension on (such as URL and title), only to run extraction and label exports.
 - **Optional live preview edits** on that same tab when you enable “preview on page” — Prism temporarily overrides matching colors/gradients in the page DOM for feedback, and does not send those edits off-device. With the toggle off, palette edits stay in the panel only.
+- **Type details while the Fonts tab is open** — hovering text on that tab reads that text’s computed font properties and color locally so the tooltip can show them. Nothing from the hover is stored or sent off-device.
 
-Prism does not read passwords, form fields, or browsing history beyond the tab you are working with, or data from other tabs in the background. Prism does **not** read or extract the browser cookie store directly. When you start a multi-asset ZIP or batch download, the extension may fetch those asset URLs **in the page context** with `credentials: "include"` so same-origin or cookie-gated assets the page could already load can be packaged — that uses the site’s existing cookies for those requests only, under your download action (see [Network connections](#network-connections)).
+Prism does not read passwords, form fields, or browsing history beyond the tab you are working with, or data from other tabs in the background. Prism does **not** read or extract the browser cookie store directly. When you start a multi-asset ZIP or batch download, or copy SVG code, the extension may fetch those asset URLs **in the page context**. It first tries `credentials: "include"` so same-origin or cookie-gated assets the page could already load can be packaged, then retries once with `credentials: "omit"` if the site’s CORS policy rejects the credentialed request. Cookie use is limited to those requests, under your action (see [Network connections](#network-connections)).
 
 ## What the extension does not do
 
@@ -43,7 +44,7 @@ The extension **UI** loads its own chrome typography from Google Fonts (`fonts.g
 
 **Font card previews:** to show a detected family in its real typeface, the panel may fetch webfont files the page already declared (same-origin or CORS-enabled `http:`/`https:` URLs, or small `data:` fonts) **inside the page context** with `credentials: "omit"`, then register the bytes locally via the FontFace API — or fall back to Google Fonts for that family name. No page HTML or extracted palette data is uploaded to Prism servers as part of preview loading.
 
-**User-initiated downloads:** single-asset saves use Chrome’s `downloads` API with the asset URL you selected (`http:`, `https:`, `data:`, or `blob:`). Multi-select ZIP / batch packaging may additionally `fetch` those URLs inside the active tab (page context) with the site’s cookies included where the browser would normally send them for that page. Prism does not upload those bytes to Prism servers; they are assembled locally for your download.
+**User-initiated downloads:** single-asset saves use Chrome’s `downloads` API with the asset URL you selected (`http:`, `https:`, `data:`, or `blob:`). Multi-select ZIP / batch packaging, and copying SVG markup, may additionally `fetch` those URLs inside the active tab (page context). The first request includes the site’s cookies where the browser would normally send them for that page; if the site rejects that credentialed request, Prism retries once without cookies. Prism does not upload those bytes to Prism servers; they are assembled locally for your download.
 
 **Product analytics (GA4):** with a Measurement ID configured in the extension package, Prism may send usage event hits to Google Analytics (`www.google-analytics.com`) as described below. If an analytics request fails, Prism features continue to work.
 
@@ -145,7 +146,7 @@ Extracted palettes, fonts, gradients, and asset lists are kept **only on your de
 - The worker’s `prism-generation-cache-clear` message can delete one page key when invoked; the panel close path does not currently send it.
 - Full process / worker restart drops the in-memory map.
 
-**Local preference storage:** when you use “preview on page,” Prism may write a small per-page preference (`enabled` + timestamp) under a key derived from that page’s origin and path in `chrome.storage.local`. That preference stays on your device; Prism does not sync it to remote servers. Prism may also store a random analytics client id and session timestamps in `chrome.storage.local` for GA4 (see [Product analytics (GA4)](#product-analytics-ga4)). Generation results (palettes, fonts, assets) are still **not** written to `chrome.storage` — only the in-memory service-worker cache and whatever you explicitly download or copy.
+**Local preference storage:** when you use “preview on page,” Prism may write a small per-page preference (`enabled` + timestamp) under a key derived from that page’s origin and path in `chrome.storage.local`. Prism keeps at most 80 of those keys and drops entries older than 90 days. That preference stays on your device; Prism does not sync it to remote servers. Prism may also store a random analytics client id and session timestamps in `chrome.storage.local` for GA4 (see [Product analytics (GA4)](#product-analytics-ga4)). Generation results (palettes, fonts, assets) are still **not** written to `chrome.storage` — only the in-memory service-worker cache and whatever you explicitly download or copy.
 
 ## Children
 

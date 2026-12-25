@@ -65,7 +65,30 @@ function parseCssColorToken(token) {
     return { hex: rgbToHex({ r, g, b }), alpha: Number.isFinite(alpha) ? alpha : 1 };
   }
 
+  // Named / hsl / lab / oklch / color-mix: let the browser resolve to sRGB.
+  const resolved = resolveCssColorViaCanvas(raw);
+  if (resolved) return resolved;
+
   return { hex: "#808080", alpha: 1 };
+}
+
+let colorProbeCtx = null;
+
+function resolveCssColorViaCanvas(raw) {
+  if (typeof document === "undefined") return null;
+  try {
+    colorProbeCtx ||= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!colorProbeCtx) return null;
+    colorProbeCtx.clearRect(0, 0, 1, 1);
+    colorProbeCtx.fillStyle = "#010203";
+    colorProbeCtx.fillStyle = raw;
+    colorProbeCtx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = colorProbeCtx.getImageData(0, 0, 1, 1).data;
+    if (a === 0 && /^#010203$/i.test(String(colorProbeCtx.fillStyle))) return null;
+    return { hex: rgbToHex({ r, g, b }), alpha: a / 255 };
+  } catch {
+    return null;
+  }
 }
 
 function colorCss({ hex, alpha }) {

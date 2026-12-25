@@ -1,24 +1,24 @@
 /**
- * Helpers for the in-page panel iframe ↔ host page postMessage protocol.
- * Keep validation minimal and behaviour-preserving.
+ * Helpers for the in-page panel iframe ↔ content-script protocol.
  *
- * Canonical host message types live here. `src/content/togglePanel.js` is a
- * classic injected script and cannot import this module — it inlines the same
- * allowlist. `tests/panelMessages.test.js` fails if the two diverge.
+ * Classic injected scripts (`togglePanel.js`) cannot import this module, so
+ * they inline the same type names and token shape. `tests/panelMessages.test.js`
+ * fails if those copies diverge.
+ *
+ * Trust model:
+ * - The content script creates a MessageChannel and transfers one port to each
+ *   extension iframe.
+ * - Bind tokens are registered by the content script and verified by extension
+ *   pages through the service worker. Host-page scripts cannot read transferred
+ *   ports or call `chrome.runtime`.
+ * - After bind, control traffic stays on the port and never uses
+ *   `window.postMessage(..., "*")`.
  */
 
-/** Host page: only accept messages from the Prism popup iframe window. */
-export function isTrustedIframeSource(event, iframeContentWindow) {
-  return Boolean(iframeContentWindow && event && event.source === iframeContentWindow);
-}
-
-/**
- * Embedded popup: only accept control messages from the embedding parent
- * (the host page that owns the panel iframe).
- */
-export function isTrustedParentSource(event, parentWindow) {
-  return Boolean(parentWindow && event && event.source === parentWindow);
-}
+export const PANEL_BIND_MESSAGE_TYPE = "prism-panel-bind";
+export const PANEL_BOUND_MESSAGE_TYPE = "prism-panel-bound";
+export const PANEL_SESSION_BIND_TYPE = "prism-panel-session-bind";
+export const PANEL_SESSION_VERIFY_TYPE = "prism-panel-session-verify";
 
 export const PANEL_HOST_MESSAGE_TYPES = Object.freeze([
   "prism-close",
@@ -37,6 +37,23 @@ export const PANEL_CHILD_MESSAGE_TYPES = Object.freeze([
   "prism-color-picker-closed"
 ]);
 
+const PANEL_SESSION_TOKEN_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isPanelSessionToken(token) {
+  return typeof token === "string" && PANEL_SESSION_TOKEN_RE.test(token);
+}
+
+export function isPanelBindMessage(data) {
+  return Boolean(
+    data &&
+      data.type === PANEL_BIND_MESSAGE_TYPE &&
+      isPanelSessionToken(data.token) &&
+      typeof data.role === "string" &&
+      data.role
+  );
+}
+
 export function isKnownHostMessageType(type) {
   return typeof type === "string" && PANEL_HOST_MESSAGE_TYPES.includes(type);
 }
@@ -45,24 +62,33 @@ export function isKnownChildMessageType(type) {
   return typeof type === "string" && PANEL_CHILD_MESSAGE_TYPES.includes(type);
 }
 
-/**
- * Host-page gate (mirrors `togglePanel.js` listener filters).
- * @param {MessageEvent | { source?: unknown, origin?: string, data?: { type?: string } }} event
- * @param {Window | object | null | undefined} iframeContentWindow
- * @param {string} extensionOrigin
- */
-export function shouldAcceptHostPanelMessage(event, iframeContentWindow, extensionOrigin) {
-  if (!isTrustedIframeSource(event, iframeContentWindow)) return false;
-  if (!extensionOrigin || event?.origin !== extensionOrigin) return false;
-  return isKnownHostMessageType(event?.data?.type);
+export function isExtensionPageSender(sender, runtimeId) {
+  if (!runtimeId || typeof runtimeId !== "string") return false;
+  if (!sender || sender.id !== runtimeId) return false;
+  const url = typeof sender.url === "string" ? sender.url : "";
+  return url.startsWith(`chrome-extension://${runtimeId}/`);
+}
+
+export function isContentScriptSender(sender, runtimeId) {
+  if (!runtimeId || typeof runtimeId !== "string") return false;
+  if (!sender || sender.id !== runtimeId) return false;
+  if (!Number.isInteger(sender.tab?.id) || sender.tab.id <= 0) return false;
+  const url = typeof sender.url === "string" ? sender.url : "";
+  return Boolean(url) && !url.startsWith("chrome-extension://");
 }
 
 /**
- * Embedded popup gate for parent → iframe control messages.
- * @param {MessageEvent | { source?: unknown, data?: { type?: string } }} event
- * @param {Window | object | null | undefined} parentWindow
+ * Host-side gate for messages arriving on a bound panel port.
+ * @param {{ type?: string } | null | undefined} data
  */
-export function shouldAcceptChildPanelMessage(event, parentWindow) {
-  if (!isTrustedParentSource(event, parentWindow)) return false;
-  return isKnownChildMessageType(event?.data?.type);
+export function shouldAcceptHostPanelMessage(data) {
+  return isKnownHostMessageType(data?.type);
+}
+
+/**
+ * Embedded popup gate for messages arriving on a bound panel port.
+ * @param {{ type?: string } | null | undefined} data
+ */
+export function shouldAcceptChildPanelMessage(data) {
+  return isKnownChildMessageType(data?.type);
 }

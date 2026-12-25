@@ -269,8 +269,15 @@ function parseOffsetToUnit(offset, index, total) {
     const n = Number(value.slice(0, -1));
     return Number.isFinite(n) ? Math.max(0, Math.min(1, n / 100)) : null;
   }
-  // Length units without a reference box — fall back to even spacing later.
+  // Length units without a reference box — resolved against the other lengths later.
   return null;
+}
+
+function parsePxOffset(offset) {
+  const m = String(offset ?? "").trim().match(/^([+-]?[\d.]+)px$/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? Math.max(0, n) : null;
 }
 
 /**
@@ -314,11 +321,23 @@ export function parseCssGradient(css) {
       parsed.positions.length > 0 ? parsed.positions[0] : null;
     stops.push({
       color: parsed.color,
-      offset: parseOffsetToUnit(offset, stops.length, 0)
+      offset: parseOffsetToUnit(offset, stops.length, 0),
+      px: parsePxOffset(offset)
     });
   }
 
   if (stops.length < 2) return null;
+
+  // Computed styles keep absolute lengths ("rgb(..) 0px, rgb(..) 320px"). The source
+  // box size is unknown, so treat the furthest length as the end of the gradient line;
+  // otherwise a small tile only shows the first slice and it reads as a hard split.
+  const maxPx = Math.max(0, ...stops.map((stop) => stop.px ?? 0));
+  for (const stop of stops) {
+    if (stop.px != null && stop.offset == null && maxPx > 0) {
+      stop.offset = Math.min(1, stop.px / maxPx);
+    }
+    delete stop.px;
+  }
 
   // Fill missing offsets evenly between defined neighbors.
   const resolved = stops.map((stop) => ({ ...stop }));

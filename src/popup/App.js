@@ -8,11 +8,13 @@ import {
   extractGradientStops,
   gradientKind,
   previewGradientCss,
-  shouldShowGradientTile
+  shouldShowGradientTile,
+  isSafeGradientCss
 } from "../core/curateGradients.js";
 import { shadeColor, hexToRgb, rgbToHsl, rgbToHex, isPureBlackOrWhite } from "../core/colorLab.js";
 import { openColorPicker, closeColorPicker } from "./colorPicker.js";
 import { openGradientPicker, closeGradientPicker } from "./gradientPicker.js";
+import { copyTextToClipboard } from "./clipboardText.js";
 import { formatExportTitle, readPageMetaFromTab } from "./exportPaletteImage.js";
 import { copyPaletteSvg } from "./exportPaletteSvg.js";
 import { buildPaletteCss, copyPaletteCss } from "./exportPaletteCss.js";
@@ -42,15 +44,22 @@ import {
   isAssetMode
 } from "./generationController.js";
 import { usageRoleLabels } from "../core/usageRoles.js";
-import { shouldAcceptChildPanelMessage } from "../core/panelMessages.js";
+import {
+  PANEL_BOUND_MESSAGE_TYPE,
+  PANEL_SESSION_VERIFY_TYPE,
+  isPanelBindMessage,
+  shouldAcceptChildPanelMessage
+} from "../core/panelMessages.js";
 import { previewFontWeight } from "../core/fontUtils.js";
 import { ensureFontPreviewLoaded, MAX_FONT_PREVIEW_BYTES } from "./fontPreview.js";
 import { getTargetTab } from "./tabs.js";
 import {
   ERROR_MESSAGES,
   ERROR_BANNER_TITLE,
+  COPY_BANNER_TITLE,
   GUIDANCE_COPY,
   classifyExtractionError,
+  copyFailureMessage,
   isExtractionResultEmpty,
   isFontExtractionEmpty,
   isAssetExtractionEmpty,
@@ -58,6 +67,7 @@ import {
   isUnsupportedPageUrl,
   normalizeUserMessage
 } from "./errors.js";
+import { makePreviewStorageKey, previewPrefKeysToPrune } from "../core/previewPrefs.js";
 import {
   renderAssetGrid,
   flashAssetCopyFeedback,
@@ -133,6 +143,18 @@ const siteBrandTitleEl = document.getElementById("siteBrandTitle");
 const panelHeaderEl = document.querySelector(".panel-header");
 const dragHandleEl = document.getElementById("dragHandle");
 const isEmbedded = window.parent !== window;
+let embeddedPort = null;
+let embeddedBindInFlight = false;
+let resolveEmbeddedReady = null;
+const embeddedReady = isEmbedded
+  ? new Promise((resolve) => {
+      resolveEmbeddedReady = resolve;
+    })
+  : Promise.resolve();
+
+function postToHost(payload) {
+  embeddedPort?.postMessage(payload);
+}
 const localColorPickerMountEl = document.createElement("div");
 localColorPickerMountEl.className = "color-picker-floating-mount";
 localColorPickerMountEl.hidden = true;
@@ -147,8 +169,8 @@ let localGradientPickerApi = null;
 let localStopEditId = null;
 let localStopPickerGen = 0;
 let ignoreLocalStopClose = false;
-const EXTRACTION_TIMEOUT_MS = 8000;
-const FULL_SCAN_PAGE_MS = 8000;
+const EXTRACTION_TIMEOUT_MS = 12000;
+const FULL_SCAN_PAGE_MS = 12000;
 const FULL_SCAN_ASSETS_MS = 6000;
 const STANDALONE_WINDOW_CHROME_X = 16;
 const STANDALONE_WINDOW_CHROME_Y = 40;
@@ -273,6 +295,9 @@ let currentFonts = [];
 let currentImages = [];
 let currentIcons = [];
 let highlightedFontFamily = null;
+/** Whether the page-side hover type inspector should be running (Fonts results visible). */
+let fontInspectWanted = false;
+let fontInspectChain = Promise.resolve();
 let selectedAssetIds = new Set();
 let exportPageMeta = { title: "", siteName: "", hostname: "", url: "", iconDataUrl: "" };
 let copyFeedbackTimer = null;
@@ -474,7 +499,7 @@ function reportHeight() {
     // Ask the host to size the iframe (host also clamps to the page viewport).
     if (Math.abs(contentHeight - lastReportedHeight) >= 1) {
       lastReportedHeight = contentHeight;
-      window.parent.postMessage({ type: "prism-resize", height: contentHeight }, "*");
+      postToHost({ type: "prism-resize", height: contentHeight });
     }
 
     // Fit into the iframe. When the host capped us shorter than content,
@@ -578,7 +603,7 @@ function initPanelDrag() {
     // Pointer capture keeps move/up events flowing to the iframe even when the
     // cursor travels over the host page outside the panel bounds.
     panelHeaderEl.setPointerCapture?.(event.pointerId);
-    window.parent.postMessage({ type: "prism-drag-start" }, "*");
+    postToHost({ type: "prism-drag-start" });
     event.preventDefault();
   });
 
@@ -591,7 +616,7 @@ function initPanelDrag() {
     lastScreenX = event.screenX;
     lastScreenY = event.screenY;
     if (dx !== 0 || dy !== 0) {
-      window.parent.postMessage({ type: "prism-drag-move", dx, dy }, "*");
+      postToHost({ type: "prism-drag-move", dx, dy });
     }
   });
 
@@ -604,7 +629,7 @@ function initPanelDrag() {
     } catch {
       /* pointer already released */
     }
-    window.parent.postMessage({ type: "prism-drag-end" }, "*");
+    postToHost({ type: "prism-drag-end" });
   };
 
   panelHeaderEl.addEventListener("pointerup", stopDrag);
@@ -615,7 +640,7 @@ if (isEmbedded) {
   document.body.classList.add("embedded");
   closeBtn.hidden = false;
   closeBtn.addEventListener("click", () => {
-    window.parent.postMessage({ type: "prism-close" }, "*");
+    postToHost({ type: "prism-close" });
   });
   initPanelDrag();
   if (appEl) {
@@ -638,18 +663,17 @@ if (isEmbedded) {
     lastReportedHeight = 0;
     reportHeight();
   });
-  window.addEventListener("message", (event) => {
-    // Host page is cross-origin; trust the embedding parent window only.
-    if (!shouldAcceptChildPanelMessage(event, window.parent)) return;
-    if (event.data?.type === "prism-request-resize") {
-      lastReportedHeight = 0;
-      reportHeight();
-      return;
-    }
-    onHostColorPickerMessage(event);
+  // The host resizes this iframe after we report. If a measurement ran while the
+  // frame was still short (placeholder height), the app stays viewport-capped and
+  // the results list collapses to a sliver. Re-measure whenever the frame resizes.
+  let frameResizeRaf = 0;
+  window.addEventListener("resize", () => {
+    cancelAnimationFrame(frameResizeRaf);
+    frameResizeRaf = requestAnimationFrame(() => reportHeight());
   });
-  lastReportedHeight = 0;
-  reportHeight();
+  window.addEventListener("message", (event) => {
+    void acceptEmbeddedPanelBind(event);
+  });
 } else {
   document.body.classList.add("standalone-window");
   if (appEl) new ResizeObserver(resizeStandaloneWindow).observe(appEl);
@@ -985,6 +1009,7 @@ function hasResultsForMode(mode) {
 }
 
 function hideAllResultPanels() {
+  setFontInspectWanted(false);
   colorResultsEl.hidden = true;
   fontResultsEl.hidden = true;
   if (imageResultsEl) imageResultsEl.hidden = true;
@@ -1071,6 +1096,14 @@ function showError(error, context = {}) {
   showBanner(message, { guidance: false });
 }
 
+function showCopyError(error) {
+  showBanner(copyFailureMessage(error), {
+    guidance: false,
+    title: COPY_BANNER_TITLE,
+    keepResults: true
+  });
+}
+
 function setIntroState() {
   dismissSwatchColorPicker({ immediate: true });
   closeCssPreview({ report: false });
@@ -1095,6 +1128,7 @@ function setResultsState() {
   fontResultsEl.hidden = activeMode !== "fonts";
   if (imageResultsEl) imageResultsEl.hidden = activeMode !== "images";
   if (iconResultsEl) iconResultsEl.hidden = activeMode !== "icons";
+  setFontInspectWanted(activeMode === "fonts");
   resultsFooterEl.classList.add("is-visible");
   if (tabBarEl) tabBarEl.hidden = false;
   clearError();
@@ -1665,7 +1699,7 @@ function paintGradientTile(tile, gradient) {
 }
 
 function updateGradientCss(gradientId, css, { commit = false, tile = null } = {}) {
-  if (!gradientId || !css) return;
+  if (!gradientId || !isSafeGradientCss(css)) return;
   const previousCss = currentGradients.find((gradient) => gradient.id === gradientId)?.css || null;
   currentGradients = currentGradients.map((gradient) =>
     gradient.id === gradientId
@@ -1715,7 +1749,7 @@ function handlePickerClosed() {
 
 function dismissSwatchColorPicker({ immediate = true } = {}) {
   if (isEmbedded) {
-    window.parent.postMessage({ type: "prism-color-picker-close" }, "*");
+    postToHost({ type: "prism-color-picker-close" });
   }
   closeLocalStopColorPicker({ notifyGradient: false });
   closeColorPicker({ immediate });
@@ -1772,19 +1806,16 @@ function openLocalFloatingColorPicker(swatch, tile, startHex) {
 
 function openHostColorPicker(payload) {
   const origin = payload.tile.getBoundingClientRect();
-  window.parent.postMessage(
-    {
-      type: "prism-color-picker-open",
-      ...payload.message,
-      anchor: {
-        left: origin.left,
-        top: origin.top,
-        width: origin.width,
-        height: origin.height
-      }
-    },
-    "*"
-  );
+  postToHost({
+    type: "prism-color-picker-open",
+    ...payload.message,
+    anchor: {
+      left: origin.left,
+      top: origin.top,
+      width: origin.width,
+      height: origin.height
+    }
+  });
 }
 
 function openLocalFloatingGradientPicker(gradient, tile) {
@@ -1910,8 +1941,8 @@ function openGradientColorPicker(gradient, tile) {
   }
 }
 
-function onHostColorPickerMessage(event) {
-  const { type, mode, hex, css, swatchId, gradientId } = event.data || {};
+function onHostColorPickerMessage(data) {
+  const { type, mode, hex, css, swatchId, gradientId } = data || {};
   if (type === "prism-color-picker-input") {
     if (mode === "gradient") {
       if (!gradientId || gradientId !== activePickerGradientId) return;
@@ -2074,8 +2105,9 @@ function createSwatchTooltip({ labelText = "", hexLabel = "", cssLabel = "", cop
     const tile = tooltip.closest(".swatch");
     const value = copyBtn.dataset.copyValue || copyValue || "";
     try {
-      await navigator.clipboard.writeText(value);
-      if (tile) flashTileCopyFeedback(tile, true);
+      const copied = await copyTextToClipboard(value);
+      if (tile) flashTileCopyFeedback(tile, copied);
+      if (!copied) return;
       track(ANALYTICS_EVENTS.COLOR_COPIED, {
         mode: "colors",
         color_format: value.trim().startsWith("linear-") || value.includes("gradient(")
@@ -2094,8 +2126,9 @@ async function copySwatchHex(swatch, tile) {
   const hex = String(swatch?.hex || tile?.dataset?.hex || "").toUpperCase();
   if (!hex) return;
   try {
-    await navigator.clipboard.writeText(hex);
-    flashTileCopyFeedback(tile, true);
+    const copied = await copyTextToClipboard(hex);
+    flashTileCopyFeedback(tile, copied);
+    if (!copied) return;
     track(ANALYTICS_EVENTS.COLOR_COPIED, { mode: "colors", color_format: "hex" });
   } catch {
     flashTileCopyFeedback(tile, false);
@@ -2106,8 +2139,9 @@ async function copyGradientCss(gradient, tile) {
   const css = gradient?.css;
   if (!css) return;
   try {
-    await navigator.clipboard.writeText(css);
-    flashTileCopyFeedback(tile, true);
+    const copied = await copyTextToClipboard(css);
+    flashTileCopyFeedback(tile, copied);
+    if (!copied) return;
     track(ANALYTICS_EVENTS.COLOR_COPIED, { mode: "colors", color_format: "css" });
   } catch {
     flashTileCopyFeedback(tile, false);
@@ -2471,15 +2505,13 @@ async function runHighlightScript(callback, args = []) {
   return injection?.result ?? null;
 }
 
-function makePreviewStorageKey(tabOrUrl) {
-  const url = typeof tabOrUrl === "string" ? tabOrUrl : tabOrUrl?.url;
-  if (!url || typeof url !== "string") return null;
+async function pruneStoredPreviewPrefs() {
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    return `prism.previewOnPage.${parsed.origin}${parsed.pathname}`;
+    const stored = await chrome.storage.local.get(null);
+    const stale = previewPrefKeysToPrune(stored);
+    if (stale.length) await chrome.storage.local.remove(stale);
   } catch {
-    return null;
+    /* storage may be unavailable */
   }
 }
 
@@ -2487,6 +2519,7 @@ async function loadPagePreviewPref(tab) {
   const key = makePreviewStorageKey(tab);
   if (!key) return false;
   try {
+    await pruneStoredPreviewPrefs();
     const data = await chrome.storage.local.get(key);
     return Boolean(data[key]?.enabled);
   } catch {
@@ -2501,6 +2534,7 @@ async function savePagePreviewPref(tab, enabled) {
     await chrome.storage.local.set({
       [key]: { enabled: Boolean(enabled), updatedAt: Date.now() }
     });
+    await pruneStoredPreviewPrefs();
   } catch {
     /* storage may be unavailable */
   }
@@ -2662,6 +2696,35 @@ async function openImageLightboxOnPage(url) {
   return Boolean(injection?.result?.ok);
 }
 
+/** Start/stop the hover type inspector on the page. Calls are serialized so order is preserved. */
+function setFontInspectWanted(wanted) {
+  if (wanted === fontInspectWanted) return;
+  fontInspectWanted = wanted;
+  fontInspectChain = fontInspectChain.then(async () => {
+    try {
+      const tab = await getTargetTab();
+      if (!tab?.id || isUnsupportedPageUrl(tab.url || "")) return;
+      if (wanted) {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ["src/content/inspectFontText.js"]
+        });
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => window.__prismStartFontInspect?.()
+        });
+      } else {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => window.__prismClearFontInspect?.()
+        });
+      }
+    } catch {
+      /* tab may be gone or restricted */
+    }
+  });
+}
+
 async function clearFontHighlightOnPage() {
   try {
     await runHighlightScript(() => window.__prismClearFontHighlight());
@@ -2761,11 +2824,11 @@ async function selectFontHighlight(family, selected) {
 
 async function copyFontFamily(family, button) {
   try {
-    await navigator.clipboard.writeText(family);
-    flashFontCopyFeedback(button, true);
+    const copied = await copyTextToClipboard(family);
+    flashFontCopyFeedback(button, copied);
+    if (!copied) showCopyError(ERROR_MESSAGES.COPY_FAILED);
   } catch (error) {
-    const message = normalizeUserMessage(error?.message) || ERROR_MESSAGES.COPY_FAILED;
-    showBanner(message, { guidance: false });
+    showCopyError(error);
     flashFontCopyFeedback(button, false);
   }
 }
@@ -2894,8 +2957,8 @@ async function handleIconCopySvg(asset, card) {
       flashAssetCopyFeedback(card, false);
       return;
     }
-    await navigator.clipboard.writeText(markup);
-    flashAssetCopyFeedback(card, true);
+    const copied = await copyTextToClipboard(markup);
+    flashAssetCopyFeedback(card, copied);
   } catch {
     flashAssetCopyFeedback(card, false);
   }
@@ -3037,7 +3100,7 @@ async function runExtractionOnTab(tab) {
     target: { tabId: tab.id },
     func: async () =>
       window.__prismExtractPalette({
-        maxMillis: 6000,
+        maxMillis: 10000,
         maxElementsPerSection: 1800
       })
   });
@@ -3697,8 +3760,7 @@ copyBtn.addEventListener("click", async () => {
       });
     }
   } catch (error) {
-    const message = normalizeUserMessage(error?.message) || ERROR_MESSAGES.COPY_FAILED;
-    showBanner(message, { guidance: false });
+    showCopyError(error);
     flashCopyFeedback(false);
   }
 });
@@ -3706,7 +3768,48 @@ copyBtn.addEventListener("click", async () => {
 // Lightbox close is handled in-page; keep the pink highlight so the selection
 // remains visible afterward (toggle off by clicking the same tile again).
 
+async function acceptEmbeddedPanelBind(event) {
+  if (!isEmbedded || embeddedPort || embeddedBindInFlight) return;
+  if (!isPanelBindMessage(event.data) || event.data.role !== "panel") return;
+  const port = event.ports?.[0];
+  if (!port) return;
+
+  embeddedBindInFlight = true;
+  const verified = await sendRuntimeMessage({
+    type: PANEL_SESSION_VERIFY_TYPE,
+    token: event.data.token
+  });
+  embeddedBindInFlight = false;
+  if (!verified?.ok || embeddedPort) {
+    try {
+      port.close();
+    } catch {
+      /* port already closed */
+    }
+    return;
+  }
+
+  embeddedPort = port;
+  embeddedPort.onmessage = (portEvent) => {
+    const data = portEvent.data || {};
+    if (!shouldAcceptChildPanelMessage(data)) return;
+    if (data.type === "prism-request-resize") {
+      lastReportedHeight = 0;
+      reportHeight();
+      return;
+    }
+    onHostColorPickerMessage(data);
+  };
+  embeddedPort.postMessage({ type: PANEL_BOUND_MESSAGE_TYPE, role: "panel" });
+  lastReportedHeight = 0;
+  reportHeight();
+  resolveEmbeddedReady?.();
+}
+
 async function bootstrapPopup() {
+  if (isEmbedded) {
+    await embeddedReady;
+  }
   const restricted = isRestrictedPopupContext();
   track(ANALYTICS_EVENTS.EXTENSION_OPENED, {});
   // Paint the full-scan loader immediately so the panel never sits blank.
