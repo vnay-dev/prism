@@ -1,5 +1,23 @@
 # Release notes
 
+## 0.10.1 — Copy works when a site blocks the Clipboard API
+
+**Date:** December 25, 2026
+
+### Fixed
+
+- **Copy CSS** — copying palette CSS no longer fails with a Clipboard permissions-policy error on sites that block the Clipboard API. Copy stays on the extracted palette instead of resetting the panel.
+- **Copy actions** — hex, gradient CSS, font names, palette SVG, and icon SVG copy use the same fallback, so a blocked Clipboard API no longer stops those copies either.
+
+### Package
+
+```bash
+npm run package:store
+# → dist/prism-0.10.1.zip
+```
+
+---
+
 ## 0.10.0 — Font hover inspector & more reliable icon copy
 
 **Date:** December 25, 2026
